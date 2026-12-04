@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PDF Tools Lite",
+  "mainBinaryName": "pdf-tools-lite",
+  "version": "1.0.0",
+  "identifier": "local.pdftools.lite",
+  "build": {
+    "beforeDevCommand": "node tools/tauri-web.js",
+    "beforeBuildCommand": "node tools/tauri-web.js",
+    "frontendDist": "../.tauri-web"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
+}

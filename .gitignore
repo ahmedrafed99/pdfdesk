@@ -1,0 +1,7 @@
+node_modules/
+*.pdf
+src-tauri/target/
+src-tauri/gen/
+.tauri-web/
+.claude/
+.playwright-mcp/

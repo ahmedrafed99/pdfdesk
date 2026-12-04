@@ -1,0 +1,19 @@
+{
+  "name": "pdf-tools",
+  "productName": "PDF Tools",
+  "version": "1.0.0",
+  "description": "PDF reader, editor and merger",
+  "author": "PDF Tools",
+  "private": true,
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^3.11.174",
+    "sortablejs": "^1.15.2"
+  },
+  "scripts": {
+    "start": "tauri dev",
+    "vendor": "node tools/vendor.js",
+    "dist": "tauri build"
+  }
+}

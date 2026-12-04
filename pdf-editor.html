@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Tools</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="pdf-editor.css">
+    <script src="theme.js"></script>
+</head>
+<body>
+
+<div class="topbar" id="topbar">
+    <div class="row main-row">
+        <div class="brand">PDF Tools</div>
+        <nav class="modes" aria-label="Mode">
+            <button class="mode" data-mode="edit">Edit</button>
+            <button class="mode" data-mode="merge">Merge</button>
+        </nav>
+        <button class="btn icon doc-only" id="side-btn" title="Sidebar: pages, contents, bookmarks">☰</button>
+        <button class="btn edit-only" id="open-btn" title="Open (Ctrl+O)">Open PDF</button>
+
+        <div class="group doc-only tools" role="toolbar" aria-label="Tools">
+            <button class="tool" data-tool="select" title="Select and move (V)">Select</button>
+            <button class="tool" data-tool="text" title="Write text (T)">Text</button>
+            <button class="tool" data-tool="draw" title="Draw (D)">Draw</button>
+            <button class="tool" data-tool="highlight" title="Highlight (H)">Highlight</button>
+            <button class="tool" data-tool="erase" title="Erase drawings (E)">Eraser</button>
+        </div>
+
+        <div class="group doc-only">
+            <button class="btn" id="image-btn" title="Add an image">Image</button>
+            <button class="btn" id="sign-btn" title="Your saved signatures">Signatures</button>
+        </div>
+
+        <div class="spacer"></div>
+
+        <div class="group doc-only">
+            <button class="btn icon" id="undo-btn" title="Undo (Ctrl+Z)">↶</button>
+            <button class="btn icon" id="redo-btn" title="Redo (Ctrl+Y)">↷</button>
+        </div>
+        <button class="btn" id="theme-btn" title="Light or dark mode"></button>
+        <button class="btn primary doc-only" id="save-btn" title="Save a copy (Ctrl+S)">Save PDF</button>
+    </div>
+
+    <div class="row sub-row doc-only">
+        <div class="options">
+            <div class="opt" data-for="color">Color
+                <span class="swatches" id="swatches"></span>
+                <input type="color" id="color-input" title="Custom colour">
+            </div>
+            <label class="opt" data-for="font">Font
+                <select id="font-select">
+                    <option value="helvetica">Sans</option>
+                    <option value="times">Serif</option>
+                    <option value="courier">Mono</option>
+                </select>
+            </label>
+            <label class="opt" data-for="size">Size
+                <input type="number" id="size-input" min="6" max="144" step="1">
+            </label>
+            <button class="btn small opt" data-for="bold" id="bold-btn" title="Bold"><b>B</b></button>
+            <label class="opt" data-for="stroke">Thickness
+                <input type="range" id="stroke-input" min="1" max="30" step="0.5">
+                <output id="stroke-out"></output>
+            </label>
+            <button class="btn small opt" data-for="object" id="dup-btn" title="Duplicate (Ctrl+D)">Duplicate</button>
+            <button class="btn small danger opt" data-for="object" id="del-btn" title="Delete (Del)">Delete</button>
+            <span class="tip" id="tip"></span>
+        </div>
+        <div class="spacer"></div>
+        <span class="doc-name" id="doc-name"></span>
+        <div class="group">
+            <button class="btn small" id="mark-btn" title="Bookmark this page (Ctrl+B)">☆ Bookmark</button>
+            <button class="btn small" id="find-btn" title="Find (Ctrl+F)">Find</button>
+            <button class="btn small" id="print-btn" title="Print (Ctrl+P)">Print</button>
+        </div>
+        <button class="btn small" id="pages-btn" title="Darken the PDF pages too (turn off to see true colours)" hidden>Dark pages</button>
+        <span class="page-ind">Page <input type="text" id="page-input" inputmode="numeric" aria-label="Page number"> <span id="page-count"></span></span>
+        <div class="group">
+            <button class="btn small icon" id="zoom-out" title="Zoom out">−</button>
+            <button class="btn small" id="zoom-fit" title="Fit to width"></button>
+            <button class="btn small icon" id="zoom-in" title="Zoom in">+</button>
+        </div>
+        <button class="btn small" id="close-btn" title="Close this document">Close</button>
+    </div>
+</div>
+
+<div class="find-bar doc-only" id="find-bar" hidden>
+    <input type="text" id="find-input" placeholder="Find in document" aria-label="Find in document">
+    <span id="find-count"></span>
+    <button class="btn small icon" id="find-prev" title="Previous (Shift+Enter)">↑</button>
+    <button class="btn small icon" id="find-next" title="Next (Enter)">↓</button>
+    <button class="btn small icon" id="find-close" title="Close (Esc)">✕</button>
+</div>
+
+<aside class="sidebar doc-only" id="sidebar">
+    <div class="side-tabs">
+        <button class="side-tab" data-side="pages">Pages</button>
+        <button class="side-tab" data-side="outline">Contents</button>
+        <button class="side-tab" data-side="marks">Bookmarks</button>
+    </div>
+    <div class="side-panel" data-side="pages" id="thumb-list"></div>
+    <div class="side-panel" data-side="outline" id="outline-list" hidden></div>
+    <div class="side-panel" data-side="marks" hidden>
+        <button class="btn small" id="mark-add">Bookmark this page</button>
+        <div id="mark-list"></div>
+    </div>
+</aside>
+
+<main>
+<section id="edit-view">
+    <div class="empty" id="empty" hidden>
+        <div class="drop-zone" id="drop-zone">
+            <p class="cta"><strong>Drop a PDF here</strong> or <strong>click to browse</strong></p>
+            <p class="hint">Your files and signatures stay in this browser. Nothing is uploaded.</p>
+        </div>
+        <p class="links">
+            <button class="link" id="manage-sign-btn">Manage saved signatures</button>
+        </p>
+    </div>
+    <div id="pages"></div>
+</section>
+
+<section id="merge-view">
+    <div class="merge-wrap">
+        <div class="drop-zone" id="merge-drop">
+            <p class="cta"><strong>Drop PDF files here</strong> or <strong>click to browse</strong></p>
+            <p class="hint">Add two or more, then drag to reorder. Files stay in this browser.</p>
+        </div>
+        <div id="merge-list"></div>
+        <div class="actions" id="merge-actions" hidden>
+            <button class="btn primary large" id="merge-btn">Merge &amp; Download</button>
+            <button class="btn large" id="merge-edit-btn">Merge &amp; Edit</button>
+            <button class="btn large" id="merge-clear-btn">Clear all</button>
+            <span class="status-msg" id="merge-status"></span>
+        </div>
+    </div>
+</section>
+</main>
+
+<!-- Signatures -->
+<div class="modal" id="sign-modal" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sign-title">
+        <div class="dialog-head">
+            <h2 id="sign-title">Signatures</h2>
+            <button class="btn small icon" id="sign-close" title="Close">✕</button>
+        </div>
+
+        <div id="sign-list" class="sign-list"></div>
+
+        <div class="tabs">
+            <button class="tab active" data-tab="upload">Upload image</button>
+            <button class="tab" data-tab="draw">Draw one</button>
+        </div>
+
+        <div class="tab-panel" data-panel="upload">
+            <button class="btn" id="sign-file-btn">Choose image…</button>
+            <label class="check"><input type="checkbox" id="sign-clean" checked> Remove paper background</label>
+            <label class="check" id="sign-strength-wrap">Strength
+                <input type="range" id="sign-strength" min="0" max="100" value="50">
+            </label>
+            <div class="preview" id="sign-preview"><span>No image chosen yet</span></div>
+        </div>
+
+        <div class="tab-panel" data-panel="draw" hidden>
+            <canvas id="sign-pad" width="1000" height="360"></canvas>
+            <div class="pad-controls">
+                <label class="check"><input type="radio" name="ink" value="#111111" checked> Black ink</label>
+                <label class="check"><input type="radio" name="ink" value="#1d3fbf"> Blue ink</label>
+                <button class="btn small" id="pad-clear">Clear</button>
+            </div>
+        </div>
+
+        <div class="save-line">
+            <input type="text" id="sign-name" placeholder="Name (optional), e.g. Full signature" maxlength="60">
+            <button class="btn primary" id="sign-save" disabled>Save signature</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="pass-modal" hidden>
+    <form class="dialog narrow" id="pass-form">
+        <h2>Password</h2>
+        <p id="pass-msg"></p>
+        <div class="save-line">
+            <input type="password" id="pass-input" aria-label="Password">
+            <button class="btn primary" type="submit">Open</button>
+            <button class="btn" type="button" id="pass-cancel">Cancel</button>
+        </div>
+    </form>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<div id="print-root"></div>
+
+<input type="file" id="pdf-input" accept=".pdf,application/pdf" hidden>
+<input type="file" id="merge-input" accept=".pdf,application/pdf" multiple hidden>
+<input type="file" id="image-input" accept="image/*" hidden>
+<input type="file" id="sign-input" accept="image/*" hidden>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/Sortable.min.js"></script>
+<script src="pdf-editor.js"></script>
+<script src="merge.js"></script>
+<script src="reader.js"></script>
+</body>
+</html>
