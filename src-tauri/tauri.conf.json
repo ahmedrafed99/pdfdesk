@@ -5,9 +5,7 @@
   "version": "1.0.0",
   "identifier": "local.pdftools.lite",
   "build": {
-    "beforeDevCommand": "node tools/tauri-web.js",
-    "beforeBuildCommand": "node tools/tauri-web.js",
-    "frontendDist": "../.tauri-web"
+    "frontendDist": "../src"
   },
   "app": {
     "windows": [],
