@@ -1,0 +1,3 @@
+# line-ending conversion would corrupt these
+*.pdf binary
+*.ico binary

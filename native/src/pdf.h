@@ -1,0 +1,85 @@
+// Everything that talks to PDFium: documents, pages, rendering, saving the edits and merging.
+#pragma once
+#include "model.h"
+#include <fpdfview.h>
+#include <fpdf_doc.h>
+#include <fpdf_edit.h>
+#include <fpdf_formfill.h>
+#include <fpdf_ppo.h>
+#include <fpdf_save.h>
+#include <fpdf_text.h>
+#include <list>
+
+struct PageSize { float w = 612, h = 792; };
+
+struct OutlineItem {
+    std::wstring title;
+    int depth = 0;
+    int page = -1;
+    std::string url;
+};
+
+struct Rect { float x0, y0, x1, y1; };
+
+class Document {
+public:
+    struct Page {
+        int index;
+        FPDF_PAGE page;
+        FPDF_TEXTPAGE text;
+    };
+
+    // needPassword is set when the file wants a (different) password
+    static std::unique_ptr<Document> open(Bytes bytes, const std::string& password, bool& needPassword, std::wstring& error);
+    ~Document();
+
+    const Bytes& bytes() const { return data; }
+    const std::string& password() const { return pass; }
+    int count() const { return (int)sizes.size(); }
+    PageSize size(int i) const { return sizes[i]; }
+    float widest() const;
+    FPDF_DOCUMENT handle() const { return doc; }
+
+    // a few recently used pages stay loaded
+    Page* page(int i);
+    void trim(size_t keep = 4);
+
+    // renders the part of page i that starts at (x, y) of its pageW x pageH pixel image
+    bool render(int i, int pageW, int pageH, int x, int y, Image& out);
+
+    // view points <-> PDF user space (covers page rotation and crop offsets)
+    void toPdf(int i, float vx, float vy, double& px, double& py);
+    Rect toView(int i, double left, double top, double right, double bottom);
+
+    int charAt(int i, float vx, float vy, float tolerance);
+    std::vector<Rect> textRects(int i, int start, int count);
+    std::wstring textOf(int i, int start, int count);
+    std::vector<std::pair<int, int>> find(int i, const std::wstring& query);
+
+    // target page, or -1 and a web address
+    bool linkAt(int i, float vx, float vy, int& target, std::string& url);
+    std::vector<OutlineItem> outline();
+
+private:
+    Document() = default;
+    Bytes data;
+    std::string pass;
+    FPDF_DOCUMENT doc = nullptr;
+    FPDF_FORMHANDLE form = nullptr;
+    FPDF_FORMFILLINFO formInfo{};
+    std::vector<PageSize> sizes;
+    std::list<Page> loaded;     // most recently used first
+    void close(Page& p);
+};
+
+void initPdfium();
+
+// the document with the objects drawn into it; keeps the original's password protection
+bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& assets, Bytes& out, std::wstring& error);
+
+struct MergeInput {
+    const Bytes* bytes;
+    std::string password;
+    int rotation;
+};
+bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& error);

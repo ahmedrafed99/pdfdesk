@@ -1,6 +1,6 @@
-node_modules/
 *.pdf
-src-tauri/target/
-src-tauri/gen/
 .claude/
 .playwright-mcp/
+native/build/
+native/third_party/
+!native/tests/data/*.pdf

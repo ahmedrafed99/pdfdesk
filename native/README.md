@@ -1,0 +1,31 @@
+# PDF Tools Native
+
+PDF reader, editor and merger for Windows, written in C++ with Win32, Direct2D and
+[PDFium](https://pdfium.googlesource.com/pdfium/). No browser engine and no runtime to install.
+
+## Build
+
+Needs Visual Studio with the C++ tools. From the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/build-native.ps1 -Test -Installer
+```
+
+The first build downloads a pinned PDFium (`tools/fetch-pdfium.ps1`, checksum verified).
+Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together.
+`-Installer` needs NSIS and produces `PDF-Tools-Native-Setup.exe`.
+
+## Layout
+
+| File | Contents |
+|---|---|
+| `src/util`, `src/model`, `src/pdf` | files and images, the added objects, everything that calls PDFium |
+| `src/window.cpp` | window, toolbar, input |
+| `src/editor.cpp` | pages, tools, text editing, saving |
+| `src/reader.cpp` | sidebar, find, selection, links, printing |
+| `src/signatures.cpp`, `src/merge.cpp` | signatures and the Merge tab |
+| `src/session.cpp`, `src/main.cpp` | autosave and recovery, startup |
+| `tests/` | headless tests of the PDF core |
+
+Settings, signatures, bookmarks and autosaves are kept in `%LOCALAPPDATA%\PDFToolsNative`
+(or in the folder named by `PDFTOOLS_DATA`).
