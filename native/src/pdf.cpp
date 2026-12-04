@@ -119,6 +119,68 @@ Rect Document::toView(int i, double left, double top, double right, double botto
              std::max(ax, bx) / (float)GRID, std::max(ay, by) / (float)GRID };
 }
 
+// bounding boxes of the image objects, also those nested inside forms, in PDF user space
+static void findImages(FPDF_PAGEOBJECT obj, const FS_MATRIX& outer, int depth, std::vector<FS_RECTF>& out) {
+    int type = FPDFPageObj_GetType(obj);
+    if (type == FPDF_PAGEOBJ_IMAGE) {
+        float l, b, r, t;
+        if (!FPDFPageObj_GetBounds(obj, &l, &b, &r, &t)) return;
+        FS_RECTF box{ 1e9f, -1e9f, -1e9f, 1e9f };      // left, top, right, bottom
+        for (int corner = 0; corner < 4; corner++) {
+            float x = corner & 1 ? r : l, y = corner & 2 ? t : b;
+            float px = outer.a * x + outer.c * y + outer.e, py = outer.b * x + outer.d * y + outer.f;
+            box = { std::min(box.left, px), std::max(box.top, py), std::max(box.right, px), std::min(box.bottom, py) };
+        }
+        out.push_back(box);
+    } else if (type == FPDF_PAGEOBJ_FORM && depth < 8) {
+        FS_MATRIX m{ 1, 0, 0, 1, 0, 0 };
+        FPDFPageObj_GetMatrix(obj, &m);
+        FS_MATRIX both{ m.a * outer.a + m.b * outer.c, m.a * outer.b + m.b * outer.d,
+                        m.c * outer.a + m.d * outer.c, m.c * outer.b + m.d * outer.d,
+                        m.e * outer.a + m.f * outer.c + outer.e, m.e * outer.b + m.f * outer.d + outer.f };
+        for (int i = 0, n = FPDFFormObj_CountObjects(obj); i < n; i++) findImages(FPDFFormObj_GetObject(obj, i), both, depth + 1, out);
+    }
+}
+
+const std::vector<Rect>& Document::pictures(int i) {
+    auto cached = pictureCache.find(i);
+    if (cached != pictureCache.end()) return cached->second;
+    std::vector<Rect>& out = pictureCache[i];
+    Page* p = page(i);
+    if (!p) return out;
+    std::vector<FS_RECTF> found;
+    for (int n = 0, count = FPDFPage_CountObjects(p->page); n < count; n++)
+        findImages(FPDFPage_GetObject(p->page, n), { 1, 0, 0, 1, 0, 0 }, 0, found);
+    PageSize s = sizes[i];
+    int white = -1;                     // whether the page as a whole is mostly white, worked out only if needed
+    for (auto& f : found) {
+        Rect r = toView(i, f.left, f.top, f.right, f.bottom);
+        r = { std::max(r.x0, 0.0f), std::max(r.y0, 0.0f), std::min(r.x1, s.w), std::min(r.y1, s.h) };
+        if (r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1) continue;
+        if ((r.x1 - r.x0) * (r.y1 - r.y0) > s.w * s.h * 0.8f) {
+            if (white < 0) {
+                Image preview;
+                preview.w = 100;
+                preview.h = std::max(1, (int)(100 * s.h / s.w));
+                size_t bright = 0;
+                if (render(i, preview.w, preview.h, 0, 0, preview))
+                    for (size_t at = 0; at < preview.px.size(); at += 4)
+                        bright += preview.px[at] > 200 && preview.px[at + 1] > 200 && preview.px[at + 2] > 200;
+                white = bright > (size_t)preview.w * preview.h * 6 / 10;
+            }
+            if (white) continue;
+        }
+        out.push_back(r);
+    }
+    // a cover: pictures fill much of the first page, so all of it stays as printed rather than half dark
+    if (i == 0) {
+        float covered = 0;
+        for (auto& r : out) covered += (r.x1 - r.x0) * (r.y1 - r.y0);
+        if (covered > s.w * s.h * 0.4f) out.assign(1, { 0, 0, s.w, s.h });
+    }
+    return out;
+}
+
 int Document::charAt(int i, float vx, float vy, float tolerance) {
     double x, y;
     toPdf(i, vx, vy, x, y);

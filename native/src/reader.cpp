@@ -243,14 +243,7 @@ void Window::renderThumb() {
         }
         ID2D1Bitmap* bitmap = nullptr;
         if (doc->render(i, img.w, img.h, 0, 0, img)) {
-            if (settings.dark && settings.darkPages) {
-                for (size_t n = 0; n < img.px.size(); n += 4) {
-                    uint32_t c = shade((img.px[n + 2] << 16) | (img.px[n + 1] << 8) | img.px[n]);
-                    img.px[n] = c & 255;
-                    img.px[n + 1] = (c >> 8) & 255;
-                    img.px[n + 2] = c >> 16;
-                }
-            }
+            if (settings.dark && settings.darkPages) darkenPage(img, i, img.w, img.h, 0, 0);
             bitmap = upload(img);
         }
         thumbs[i] = bitmap;

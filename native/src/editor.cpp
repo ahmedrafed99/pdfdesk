@@ -291,6 +291,44 @@ uint32_t Window::shade(uint32_t color) const {
     return (r << 16) | (g << 8) | b;
 }
 
+// darkens a rendered piece of a page, starting at (x, y) of its pageW x pageH image; pictures keep their colours
+void Window::darkenPage(Image& img, int page, int pageW, int pageH, int x, int y) {
+    PageSize s = doc->size(page);
+    struct Kept { int x, y, w, h; Bytes px; };
+    std::vector<Kept> kept;
+    for (const Rect& r : doc->pictures(page)) {
+        int x0 = clampTo((int)std::lround(r.x0 * pageW / s.w) - x, 0, img.w), x1 = clampTo((int)std::lround(r.x1 * pageW / s.w) - x, 0, img.w);
+        int y0 = clampTo((int)std::lround(r.y0 * pageH / s.h) - y, 0, img.h), y1 = clampTo((int)std::lround(r.y1 * pageH / s.h) - y, 0, img.h);
+        if (x1 <= x0 || y1 <= y0) continue;
+        Kept k{ x0, y0, x1 - x0, y1 - y0, {} };
+        for (int row = y0; row < y1; row++) {
+            auto from = img.px.begin() + ((size_t)row * img.w + x0) * 4;
+            k.px.insert(k.px.end(), from, from + (size_t)k.w * 4);
+        }
+        kept.push_back(std::move(k));
+    }
+    darkenImage(img);
+    for (const Kept& k : kept)
+        for (int row = 0; row < k.h; row++)
+            std::copy_n(k.px.begin() + (size_t)row * k.w * 4, (size_t)k.w * 4, img.px.begin() + ((size_t)(k.y + row) * img.w + k.x) * 4);
+}
+
+// added things whose middle lies on a picture sit on its light colours, so they are not darkened either
+bool Window::onPicture(const Obj& o) {
+    if (o.page < 0) return false;
+    Pt middle;
+    if (o.id < 0) {
+        if (o.points.empty()) return false;
+        middle = o.points[o.points.size() / 2];
+    } else {
+        Box b = objectBox(o);
+        middle = { (b.left + b.right) / 2, (b.top + b.bottom) / 2 };
+    }
+    for (const Rect& r : doc->pictures(o.page))
+        if (middle.x >= r.x0 && middle.x < r.x1 && middle.y >= r.y0 && middle.y < r.y1) return true;
+    return false;
+}
+
 ID2D1Bitmap* Window::upload(const Image& img) {
     if (!rt || img.empty()) return nullptr;
     Bytes px = img.px;
@@ -311,7 +349,10 @@ ID2D1Bitmap* Window::assetBitmap(int id) {
     if (asset == assets.end()) return nullptr;
     Image img;
     if (!decodeImage(asset->second.file, img, 2400)) return nullptr;
-    if (darkPages()) darkenImage(img);
+    // photos stay as they are; ink on a transparent ground, such as a signature, has to follow the page
+    bool opaque = true;
+    for (size_t i = 3; opaque && i < img.px.size(); i += 4) opaque = img.px[i] == 255;
+    if (darkPages() && !opaque) darkenImage(img);
     return assetBitmaps[id] = upload(img);
 }
 
@@ -356,7 +397,7 @@ void Window::renderOne() {
         Tile& t = tiles[i];
         release(t.bitmap);
         if (doc->render(i, pw, ph, x0, y0, img)) {
-            if (darkPages()) darkenImage(img);
+            if (darkPages()) darkenPage(img, i, pw, ph, x0, y0);
             t = { upload(img), s, x0, y0, img.w, img.h, darkPages() };
         } else t = { nullptr, s, x0, y0, img.w, img.h, darkPages() };
         invalidate();
@@ -471,7 +512,7 @@ void Window::paintObject(const Obj& o, const Box& page) {
         Com<IDWriteTextLayout> layout;
         layout.p = textLayout(o.text, o.font, o.size, o.bold);
         if (layout) {
-            brush->SetColor(ColorF(shade(o.color)));
+            brush->SetColor(ColorF(onPicture(o) ? o.color : shade(o.color)));
             rt->DrawTextLayout({ o.x, o.y }, layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             if (o.id == editing) paintCaret(o, layout, page);
         }
@@ -494,8 +535,9 @@ void Window::paintObject(const Obj& o, const Box& page) {
             sink->Close();
             float k = o.id < 0 || !o.bw || !o.bh ? 1 : std::sqrt((o.w / o.bw) * (o.h / o.bh));
             // on dark pages a highlight keeps its own colour, faint enough for the text to show through
-            if (o.highlight) brush->SetColor(darkPages() ? ColorF(o.color, 0.3f) : ColorF(o.color, 0.45f));
-            else brush->SetColor(ColorF(shade(o.color)));
+            bool light = !darkPages() || onPicture(o);
+            if (o.highlight) brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
+            else brush->SetColor(ColorF(light ? o.color : shade(o.color)));
             rt->DrawGeometry(path, brush, o.width * k, round);
         }
     }

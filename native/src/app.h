@@ -233,6 +233,8 @@ private:
     ID2D1Bitmap* upload(const Image& img);
     ID2D1Bitmap* assetBitmap(int id);
     uint32_t shade(uint32_t color) const;
+    void darkenPage(Image& img, int page, int pageW, int pageH, int x, int y);
+    bool onPicture(const Obj& o);
     Box objectBox(const Obj& o) const;     // page points
     int objectAt(int page, Pt p, bool drawingsOnly = false);
     void pagePress(Pt p);

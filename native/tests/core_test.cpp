@@ -90,6 +90,9 @@ int wmain() {
         return (p.px[2] << 16) | (p.px[1] << 8) | p.px[0];
     };
     check("highlight is drawn", saved && pixel(*saved, 0, 250, 510) != 0xFFFFFF && (pixel(*saved, 0, 250, 510) >> 16) > 240);
+    check("pictures are located", saved && std::any_of(saved->pictures(1).begin(), saved->pictures(1).end(),
+          [](const Rect& r) { return r.x0 <= 125 && r.x1 > 125 && r.y0 <= 225 && r.y1 > 225 && r.x1 - r.x0 < 300; }));
+    check("a page without pictures has none", d && d->pictures(0).empty());
     check("PNG image is placed", saved && pixel(*saved, 1, 125, 225) == 0x00FF00);
     check("JPEG image is placed", saved && ((pixel(*saved, 1, 225, 225) >> 8) & 255) > 240);
     bool ink = false;

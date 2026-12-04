@@ -9,6 +9,7 @@
 #include <fpdf_save.h>
 #include <fpdf_text.h>
 #include <list>
+#include <map>
 
 struct PageSize { float w = 612, h = 792; };
 
@@ -51,6 +52,9 @@ public:
     void toPdf(int i, float vx, float vy, double& px, double& py);
     Rect toView(int i, double left, double top, double right, double bottom);
 
+    // where page i shows pictures, in view points; a scan (one mostly white picture over the whole page) does not count
+    const std::vector<Rect>& pictures(int i);
+
     int charAt(int i, float vx, float vy, float tolerance);
     std::vector<Rect> textRects(int i, int start, int count);
     std::wstring textOf(int i, int start, int count);
@@ -69,6 +73,7 @@ private:
     FPDF_FORMFILLINFO formInfo{};
     std::vector<PageSize> sizes;
     std::list<Page> loaded;     // most recently used first
+    std::map<int, std::vector<Rect>> pictureCache;
     void close(Page& p);
 };
 
