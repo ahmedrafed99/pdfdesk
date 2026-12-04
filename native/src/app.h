@@ -1,5 +1,5 @@
 // The application window. One process, one window per document, drawn with Direct2D.
-// window.cpp: frame, toolbar, input   editor.cpp: pages and editing   reader.cpp: sidebar, find, print
+// window.cpp: frame, input   toolbar.cpp: toolbars and menus   editor.cpp: pages and editing   reader.cpp: sidebar, find, print
 // signatures.cpp   merge.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 #pragma once
 #include "pdf.h"
@@ -11,7 +11,7 @@ constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
 enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH };
 
-enum class Mode { Edit, Merge };
+enum class Mode { Read, Edit, Merge };
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
 
 using D2D1::ColorF;
@@ -43,7 +43,7 @@ extern Settings settings;
 void loadSettings();
 void saveSettings();
 
-struct Palette { uint32_t back, bar, border, text, muted, field, hover, accent, accentHover, onAccent, page; };
+struct Palette { uint32_t back, bar, border, text, muted, field, hover, accent, accentHover, onAccent, page, side; };
 const Palette& palette();
 
 struct Hit {
@@ -119,7 +119,10 @@ private:
     std::wstring toastText;
     bool toastError = false;
     std::wstring armedKey;
-    Mode mode = Mode::Edit;
+    Mode mode = Mode::Read;
+    bool marking = false;                  // the highlighter used while reading
+    bool menuOpen = false;
+    float markerAt = 0;                    // left edge of the Highlight button
     bool fullscreen = false;
     WINDOWPLACEMENT placement{};
     EditBox pageEdit, findEdit, nameEdit, passEdit, markEdit;
@@ -151,7 +154,14 @@ private:
     float barHeight() const;
     void paintToolbar();
     void paintMainRow();
-    void paintSubRow(float top);
+    void paintEditRow(float top);
+    void paintStyle(float x, float y);
+    float styleWidth();
+    void paintStylePanel(float top);
+    void paintMarkers(float top);
+    void paintMenu();
+    void swatch(Pt centre, uint32_t color, bool on, std::function<void()> action);
+    void toggleTheme();
     void paintToast();
     void paintTip();
     void mouseDown(Pt p);
@@ -226,6 +236,11 @@ private:
     Box objectBox(const Obj& o) const;     // page points
     int objectAt(int page, Pt p, bool drawingsOnly = false);
     void pagePress(Pt p);
+    void readPress(int page, Pt at);
+    bool hasText(int page);
+    void toggleMarking();
+    void highlightSelection();
+    void addStroke(Obj o);                 // points in page coordinates
     void pageDouble(Pt p);
     void startStroke(int page, Pt at);
     void startMove(int page, Pt at, int id);

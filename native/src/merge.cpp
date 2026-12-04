@@ -123,6 +123,7 @@ void Window::merge(bool thenEdit) {
     if (!target) return;
     target->setDocument(std::move(d), L"", L"merged.pdf");
     target->neverSaved = true;
+    target->setMode(Mode::Edit);
     target->changed();
 }
 

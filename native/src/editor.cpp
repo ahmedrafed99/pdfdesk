@@ -26,7 +26,8 @@ void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, 
     docName = name;
     offsets.assign(doc->count() + 1, 0);
     for (int i = 0; i < doc->count(); i++) offsets[i + 1] = offsets[i] + doc->size(i).h;
-    mode = Mode::Edit;
+    mode = Mode::Read;                     // a document opens for reading
+    marking = menuOpen = false;
     fit = true;
     scrollX = scrollY = 0;
     RECT r;
@@ -43,6 +44,7 @@ void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, 
 void Window::closeDocument() {
     if (!doc) return;
     editing = selected = 0;
+    menuOpen = false;
     dropSession();
     readerClosed();
     dropTiles();
@@ -254,10 +256,11 @@ void Window::scrollBy(float dx, float dy) {
 }
 
 /* ================= Rendering ================= */
-// dark pages: inverted with the hue turned back and dimmed, so white paper turns black and black ink soft grey
+// dark pages: inverted with the hue turned back and dimmed, so white paper turns near black and black ink soft grey
 static void darken(uint8_t& blue, uint8_t& green, uint8_t& red) {
     float r = 255.0f - red, g = 255.0f - green, b = 255.0f - blue;
-    auto out = [](float v) { return (uint8_t)clampTo(v * 0.68f, 0.0f, 255.0f); };
+    // white paper lands on the page colour of the dark palette (22), black ink on 184
+    auto out = [](float v) { return (uint8_t)(22 + clampTo(v, 0.0f, 255.0f) * 0.636f); };
     red = out(-0.574f * r + 1.430f * g + 0.144f * b);
     green = out(0.426f * r + 0.430f * g + 0.144f * b);
     blue = out(0.426f * r + 1.430f * g - 0.856f * b);
@@ -337,7 +340,7 @@ bool Window::tileCovers(int i, RECT& need) const {
 // one piece per message, so scrolling and typing stay responsive
 void Window::renderOne() {
     renderQueued = false;
-    if (!doc || !rt || mode != Mode::Edit) return;
+    if (!doc || !rt || mode == Mode::Merge) return;
     int i = firstPageBelow(doc->count(), [this](int n) { return pageTop(n) + doc->size(n).h * zoom; }, view.top);
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         RECT need;
@@ -387,8 +390,8 @@ void Window::paintPages() {
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         visible.insert(i);
         Box b = pageBox(i);
-        fill({ b.left - 1, b.top - 1, b.right + 1, b.bottom + 1 }, darkPages() ? 0x262626 : 0xd0d3da);
-        fill(b, darkPages() ? 0x000000 : 0xffffff);
+        fill({ b.left - 1, b.top - 1, b.right + 1, b.bottom + 1 }, darkPages() ? p.border : 0xd0d3da);
+        fill(b, darkPages() ? p.page : 0xffffff);
         auto t = tiles.find(i);
         if (t != tiles.end() && t->second.bitmap && t->second.dark == darkPages()) {
             const Tile& tile = t->second;
@@ -490,7 +493,9 @@ void Window::paintObject(const Obj& o, const Box& page) {
             sink->EndFigure(D2D1_FIGURE_END_OPEN);
             sink->Close();
             float k = o.id < 0 || !o.bw || !o.bh ? 1 : std::sqrt((o.w / o.bw) * (o.h / o.bh));
-            brush->SetColor(ColorF(shade(o.color), o.highlight ? 0.45f : 1.0f));
+            // on dark pages a highlight keeps its own colour, faint enough for the text to show through
+            if (o.highlight) brush->SetColor(darkPages() ? ColorF(o.color, 0.3f) : ColorF(o.color, 0.45f));
+            else brush->SetColor(ColorF(shade(o.color)));
             rt->DrawGeometry(path, brush, o.width * k, round);
         }
     }
@@ -536,6 +541,7 @@ void Window::pagePress(Pt p) {
         return select(0);
     }
     Pt q = toPage(page, p);
+    if (mode == Mode::Read) return readPress(page, q);
     if (Obj* s = byId(selected)) {
         Box b = objectBox(*s);
         if (s->page == page && std::hypot(q.x - b.right, q.y - b.bottom) * zoom <= 11) {
@@ -590,7 +596,7 @@ void Window::pagePress(Pt p) {
 
 void Window::pageDouble(Pt p) {
     int page = pageAt(p);
-    if (page < 0 || tool != Tool::Select) return;
+    if (page < 0 || mode != Mode::Edit || tool != Tool::Select) return;
     Pt q = toPage(page, p);
     Obj* o = byId(objectAt(page, q));
     if (o && o->kind == Kind::Text) {
@@ -640,7 +646,7 @@ void Window::startResize(int page, Pt from) {
 
 void Window::startStroke(int page, Pt from) {
     selected = 0;
-    bool highlight = tool == Tool::Highlight;
+    bool highlight = mode == Mode::Read || tool == Tool::Highlight;
     const Style& s = highlight ? settings.highlight : settings.draw;
     stroking = {};
     stroking.id = -1;                   // marks points that are still in page coordinates
@@ -659,17 +665,21 @@ void Window::startStroke(int page, Pt from) {
         if (!doc || stroking.points.empty()) return;
         Obj o = std::move(stroking);
         stroking = {};
-        float pad = o.width / 2, x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        for (auto q : o.points) { x0 = std::min(x0, q.x); y0 = std::min(y0, q.y); x1 = std::max(x1, q.x); y1 = std::max(y1, q.y); }
-        o.id = nextId++;
-        o.x = x0 - pad;
-        o.y = y0 - pad;
-        o.w = o.bw = x1 - x0 + o.width;
-        o.h = o.bh = y1 - y0 + o.width;
-        for (auto& q : o.points) { q.x -= o.x; q.y -= o.y; }
-        objects.push_back(std::move(o));
+        addStroke(std::move(o));
         commit();
     };
+}
+
+void Window::addStroke(Obj o) {
+    float pad = o.width / 2, x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (auto q : o.points) { x0 = std::min(x0, q.x); y0 = std::min(y0, q.y); x1 = std::max(x1, q.x); y1 = std::max(y1, q.y); }
+    o.id = nextId++;
+    o.x = x0 - pad;
+    o.y = y0 - pad;
+    o.w = o.bw = x1 - x0 + o.width;
+    o.h = o.bh = y1 - y0 + o.width;
+    for (auto& q : o.points) { q.x -= o.x; q.y -= o.y; }
+    objects.push_back(std::move(o));
 }
 
 void Window::startErase(Pt from) {
@@ -947,6 +957,7 @@ void Window::drop(HDROP handle) {
         else openPath(path);
     }
     if (pdfs.empty() && !others.empty() && doc) {
+        if (mode != Mode::Edit) return toast(L"Switch to Edit to add pictures");
         Pt p{ point.x / scale, point.y / scale };
         int page = pageAt(p);
         Bytes data;

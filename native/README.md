@@ -20,7 +20,7 @@ Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together
 | File | Contents |
 |---|---|
 | `src/util`, `src/model`, `src/pdf` | files and images, the added objects, everything that calls PDFium |
-| `src/window.cpp` | window, toolbar, input |
+| `src/window.cpp`, `src/toolbar.cpp` | window and input; toolbars and menus |
 | `src/editor.cpp` | pages, tools, text editing, saving |
 | `src/reader.cpp` | sidebar, find, selection, links, printing |
 | `src/signatures.cpp`, `src/merge.cpp` | signatures and the Merge tab |

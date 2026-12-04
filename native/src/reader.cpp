@@ -106,7 +106,7 @@ void Window::toggleSide() {
 void Window::paintSidebar(float top) {
     const Palette& p = palette();
     Box all{ 0, top, 210, H };
-    fill(all, p.bar);
+    fill(all, p.side);
     hit(all, nullptr, L"", IDC_ARROW);
     float start = top + 35, avail = H - start;
     wantedThumbs.clear();
@@ -116,7 +116,7 @@ void Window::paintSidebar(float top) {
         b.top = std::max(b.top, start);
         hit(b, [action](Pt) { action(); }, tipText);
     };
-    uint32_t accent = settings.dark ? 0x888888 : p.accent;
+    uint32_t accent = settings.dark ? 0x8ab4f8 : p.accent;
 
     if (settings.sideTab == 0) {
         int current = currentPage();
@@ -142,7 +142,7 @@ void Window::paintSidebar(float top) {
             auto t = thumbs.find(i);
             if (t != thumbs.end() && t->second) rt->DrawBitmap(t->second, b);
             else {
-                fill(b, settings.dark && settings.darkPages ? 0x000000 : 0xffffff);
+                fill(b, settings.dark && settings.darkPages ? p.page : 0xffffff);
                 wantedThumbs.push_back(i);
             }
             Box ring{ b.left - 2, b.top - 2, b.right + 2, b.bottom + 2 };
@@ -214,7 +214,7 @@ void Window::paintSidebar(float top) {
 
     // drawn last so scrolled rows never cover the tabs
     Box tabs{ 0, top, 209, start - 1 };
-    fill(tabs, p.bar);
+    fill(tabs, p.side);
     hit(tabs, nullptr, L"", IDC_ARROW);
     static const wchar_t* names[] = { L"Pages", L"Contents", L"Bookmarks" };
     for (int t = 0; t < 3; t++) {
@@ -414,6 +414,78 @@ void Window::startTextSelection(int page, Pt at) {
         if (!doc->linkAt(page, at.x, at.y, target, url)) return;
         if (target >= 0) goToPage(target);
         else followLink(page, url);
+    };
+}
+
+/* ================= Highlighting while reading ================= */
+bool Window::hasText(int page) {
+    Document::Page* p = doc->page(page);
+    return p && p->text && FPDFText_CountChars(p->text) > 0;
+}
+
+void Window::toggleMarking() {
+    marking = !marking;
+    // text that is already selected is highlighted straight away
+    if (marking && hasTextSelection()) highlightSelection();
+    invalidate();
+}
+
+// one rounded bar over each selected line, stored like a highlighter stroke so saving and undo work the same
+void Window::highlightSelection() {
+    if (!doc || !hasTextSelection()) return;
+    TextPos a = selA, z = selB;
+    if (before(z, a)) std::swap(a, z);
+    bool any = false;
+    for (int page = a.page; page <= z.page; page++) {
+        int start, count;
+        if (!selectedSpan(*doc, a, z, page, start, count)) continue;
+        std::vector<Rect> lines;
+        for (auto& r : doc->textRects(page, start, count)) {
+            if (r.x1 - r.x0 < 0.5f || r.y1 - r.y0 < 0.5f) continue;
+            // a change of font splits a line into pieces: join them
+            if (!lines.empty()) {
+                Rect& l = lines.back();
+                float height = std::min(l.y1 - l.y0, r.y1 - r.y0);
+                if (std::min(l.y1, r.y1) - std::max(l.y0, r.y0) > height / 2 && r.x0 - l.x1 < height * 1.5f && l.x0 - r.x1 < height * 1.5f) {
+                    l = { std::min(l.x0, r.x0), std::min(l.y0, r.y0), std::max(l.x1, r.x1), std::max(l.y1, r.y1) };
+                    continue;
+                }
+            }
+            lines.push_back(r);
+        }
+        for (auto& l : lines) {
+            Obj o;
+            o.kind = Kind::Draw;
+            o.page = page;
+            o.highlight = true;
+            o.color = settings.highlight.color;
+            o.width = l.y1 - l.y0;
+            float middle = (l.y0 + l.y1) / 2, inset = std::min(o.width * 0.35f, (l.x1 - l.x0) / 2 - 0.25f);
+            o.points = { { l.x0 + inset, middle }, { l.x1 - inset, middle } };
+            addStroke(std::move(o));
+            any = true;
+        }
+    }
+    selA = selB = {};
+    if (any) commit();
+    invalidate();
+}
+
+void Window::readPress(int page, Pt at) {
+    // scanned pages have no text to follow, so the highlighter is drawn by hand there
+    if (marking && !hasText(page)) return startStroke(page, at);
+    startTextSelection(page, at);
+    if (!marking) return;
+    auto follow = drag.up;
+    drag.up = [this, follow, page, at](Pt p) {
+        if (!doc) return;
+        if (hasTextSelection()) return highlightSelection();
+        int id = objectAt(page, at, true);
+        Obj* o = byId(id);
+        if (!o || !o->highlight) return follow(p);
+        removeObject(id);
+        commit();
+        toast(L"Highlight removed (Ctrl+Z brings it back)");
     };
 }
 
