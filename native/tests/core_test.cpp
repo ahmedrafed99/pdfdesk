@@ -114,6 +114,16 @@ int wmain() {
     check("rotation applied", merged && merged->size(3).w > merged->size(3).h && merged->size(0).w < merged->size(0).h);
     check("merge without the password fails loudly", !mergePdfs({ { &plain, "", 0 }, { &locked, "", 0 } }, out, error) && !error.empty());
 
+    check("inserts into a document", insertPdfs({ &plain, "", 0 }, { { &restricted, "", 0 }, { &locked, "secret", 0 } }, 1, out, error));
+    auto inserted = open(out);
+    check("inserted at the chosen page", inserted && inserted->count() == 9 && has(*inserted, 0, L"Sample page 1")
+          && has(*inserted, 1, L"Sample page 1") && has(*inserted, 7, L"Sample page 2"));
+    auto moved = inserted ? inserted->outline() : std::vector<OutlineItem>();
+    check("contents follow the moved page", moved.size() == 1 && moved[0].page == 7);
+    check("inserts into a protected file", insertPdfs({ &locked, "secret", 0 }, { { &plain, "", 0 } }, 99, out, error));
+    auto longer = open(out, "secret");
+    check("at the end, still protected", longer && longer->count() == 6 && has(*longer, 3, L"Sample page 1") && !open(out));
+
     Writer w;
     writeObjects(w, objects);
     Reader r(w.data);

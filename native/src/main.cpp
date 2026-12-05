@@ -38,6 +38,20 @@ void saveSettings() {
     writeFileSafe(dataDir() + L"\\settings.bin", w.data.data(), w.data.size());
 }
 
+static std::wstring lastFile() { return dataDir() + L"\\last.txt"; }
+
+void rememberLast(const std::wstring& path) {
+    if (path.empty()) { DeleteFileW(lastFile().c_str()); return; }
+    std::string bytes = utf8(path);
+    writeFileSafe(lastFile(), bytes.data(), bytes.size());
+}
+
+std::wstring lastDocument() {
+    Bytes data;
+    if (!readFile(lastFile(), data)) return {};
+    return wide(std::string(data.begin(), data.end()));
+}
+
 std::vector<std::wstring> chooseFiles(HWND owner, const wchar_t* filterName, const wchar_t* filter, bool many) {
     std::vector<std::wstring> out;
     Com<IFileOpenDialog> dialog;
@@ -171,7 +185,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (Window::all.empty()) Window::create(true);
         openPath(f);
     }
-    if (Window::all.empty()) Window::create(true);
+    // started on its own: carry on with the document that was open last time
+    if (Window::all.empty()) {
+        Window::create(true);
+        std::wstring last = lastDocument();
+        if (!last.empty() && fileExists(last)) openPath(last);
+    }
     if (Window::all.empty()) return 1;
 
     MSG msg;

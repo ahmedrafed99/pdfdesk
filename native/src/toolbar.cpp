@@ -1,6 +1,7 @@
 // The toolbars: one row while reading, plus the tool rows while editing, and the small panels that drop from them.
 #include "app.h"
 #include <commdlg.h>
+#include <shlobj.h>
 #include <cmath>
 
 static const uint32_t SWATCHES[] = { 0x111111, 0x1d3fbf, 0xd62828, 0x15803d, 0xffd60a };
@@ -68,20 +69,12 @@ void Window::paintMainRow() {
         x += w + 6;
     };
     if (has) add(L"☰", FLAT | (settings.side ? ACTIVE : 0), [this] { toggleSide(); }, L"Sidebar: pages, contents, bookmarks");
-    if (mode != Mode::Merge) add(L"Open", 0, [this] { chooseAndOpen(); }, L"Open (Ctrl+O)");
-
-    static const wchar_t* modes[] = { L"Read", L"Edit", L"Merge" };
-    static const Mode values[] = { Mode::Read, Mode::Edit, Mode::Merge };
-    float widths[3], total = 6;
-    for (int i = 0; i < 3; i++) total += (widths[i] = measure(modes[i], 13, true) + 22) + 2;
-    fill(box(x, y - 1, total, h + 2), settings.dark ? p.back : 0xf0f1f5, 9);
-    float mx = x + 4;
-    for (int i = 0; i < 3; i++) {
-        button(box(mx, y + 2, widths[i], h - 4), modes[i], FLAT | (mode == values[i] ? ACTIVE : 0), [this, i] { setMode(values[i]); },
-               i == 0 ? L"Read without editing tools" : i == 1 ? L"Write, draw, add images and signatures" : L"Join several PDFs");
-        mx += widths[i] + 2;
-    }
-    x += total + 10;
+    if (mode == Mode::Merge) {
+        add(L"← Back", 0, [this] { setMode(Mode::Read); }, L"Back to reading (Esc)");
+        label(L"Merge PDFs", { x + 6, y, x + 200, y + h }, p.text, Align::Left, 14, true);
+    } else add(L"Open", 0, [this] { chooseAndOpen(); }, L"Open (Ctrl+O)");
+    // without a document there is no ⋯ menu to reach merging from
+    if (mode != Mode::Merge && !doc) add(L"Merge PDFs", 0, [this] { setMode(Mode::Merge); }, L"Join several PDFs");
 
     float r = W - 12;
     auto addRight = [&](const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tipText, float w = 0) {
@@ -94,21 +87,29 @@ void Window::paintMainRow() {
         return;
     }
 
-    addRight(L"⋯", FLAT | (menuOpen ? ACTIVE : 0), [this] { menuOpen = true; }, L"Print, appearance, close", 36);
+    // from the right: menu, editing, reading tools, then zoom
+    addRight(L"⋯", FLAT | (menuOpen ? ACTIVE : 0), [this] { menuOpen = true; }, L"Print, merge, appearance, close", 36);
     r -= 6;
-    addRight(L"+", FLAT, [this] { setZoom(zoom * 1.2f); }, L"Zoom in", 30);
-    addRight(std::to_wstring((int)std::lround(zoom * 100)) + L"%", FLAT, [this] { setZoom(0, true); }, L"Fit to width", 54);
-    addRight(L"−", FLAT, [this] { setZoom(zoom / 1.2f); }, L"Zoom out", 30);
-    r -= 6;
+    bool editingMode = mode == Mode::Edit;
+    addRight(editingMode ? L"✓ Done" : L"✎ Edit", editingMode ? PRIMARY : 0, [this] { setMode(mode == Mode::Edit ? Mode::Read : Mode::Edit); },
+             editingMode ? L"Back to reading" : L"Write, draw, add images and signatures");
+    r -= 4;
+    markerAt = 0;
+    if (mode == Mode::Read) {
+        if (dirty()) addRight(L"Save PDF", PRIMARY, [this] { save(); }, L"Save a copy with your highlights (Ctrl+S)");
+        addRight(L"Highlight", FLAT | (marking ? ACTIVE : 0), [this] { toggleMarking(); }, L"Highlight text (H)");
+        markerAt = r + 4;
+    }
     int page = currentPage();
     addRight(marked(page) ? L"★" : L"☆", FLAT | (marked(page) ? ACTIVE : 0), [this] { toggleMark(currentPage()); }, L"Bookmark this page (Ctrl+B)", 34);
     addRight(L"Find", FLAT | (findOpen ? ACTIVE : 0), [this] { findOpen ? closeFind() : openFind(); }, L"Find (Ctrl+F)");
-    markerAt = 0;
-    if (mode == Mode::Read) {
-        addRight(L"Highlight", FLAT | (marking ? ACTIVE : 0), [this] { toggleMarking(); }, L"Highlight text (H)");
-        markerAt = r + 4;
-        if (dirty()) addRight(L"Save PDF", PRIMARY, [this] { save(); }, L"Save a copy with your highlights (Ctrl+S)");
-    }
+    r -= 8;
+    fill({ r, y + 6, r + 1, y + h - 6 }, p.border);
+    r -= 11;
+    addRight(L"⛶", FLAT | (fullscreen ? ACTIVE : 0), [this] { toggleFullscreen(); }, fullscreen ? L"Leave full screen (F11)" : L"Full screen (F11)", 34);
+    addRight(L"+", FLAT, [this] { setZoom(zoom * 1.2f); }, L"Zoom in", 30);
+    addRight(std::to_wstring((int)std::lround(zoom * 100)) + L"%", FLAT, [this] { setZoom(0, true); }, L"Fit to width", 54);
+    addRight(L"−", FLAT, [this] { setZoom(zoom / 1.2f); }, L"Zoom out", 30);
 
     // the page number sits in the middle when there is room for it
     std::wstring count = L"/ " + std::to_wstring(doc->count());
@@ -122,7 +123,6 @@ void Window::paintMainRow() {
     }
     if (!signOpen && !passDone) place(pageEdit, box(at + 40, y + 4, 48, h - 8));
     label(count, box(at + 94, y, cw, h), p.muted, Align::Left, 12);
-    if (at - x > 70) label(docName, { x, y, at - 10, y + h }, p.muted, Align::Left, 12);
 }
 
 void Window::paintEditRow(float top) {
@@ -290,17 +290,25 @@ void Window::paintMenu() {
     struct Item { std::wstring text, keys; std::function<void()> action; };
     std::vector<Item> items;
     items.push_back({ L"Print…", L"Ctrl+P", [this] { print(); } });
+    // a merge result that was never saved has no file to show
+    if (!docPath.empty()) items.push_back({ L"Show in File Explorer", L"", [this] {
+        PIDLIST_ABSOLUTE file = fileExists(docPath) ? ILCreateFromPathW(docPath.c_str()) : nullptr;
+        bool ok = file && SUCCEEDED(SHOpenFolderAndSelectItems(file, 0, nullptr, 0));
+        ILFree(file);
+        if (!ok) toast(L"Could not find the file. Was it moved or deleted?", true);
+    } });
+    items.push_back({ L"Merge PDFs…", L"", [this] { setMode(Mode::Merge); } });
     if (settings.dark) items.push_back({ settings.darkPages ? L"✓ Dark pages" : L"Dark pages", L"", [] {
         settings.darkPages = !settings.darkPages;
         saveSettings();
         for (auto w : all) w->themeChanged();
     } });
     items.push_back({ settings.dark ? L"Light mode" : L"Dark mode", L"", [this] { toggleTheme(); } });
-    items.push_back({ L"Full screen", L"F11", [this] { toggleFullscreen(); } });
     items.push_back({ L"Close document", L"", [this] {
         if (dirty() && MessageBoxW(hwnd, L"Edits that have not been saved will be lost.\n\nClose this document without saving?",
                                    L"PDF Tools", MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return;
         closeDocument();
+        rememberLast(L"");             // closed on purpose: do not bring it back
     } });
 
     hit({ 0, 0, W, H }, [this](Pt) { menuOpen = false; }, L"", IDC_ARROW);

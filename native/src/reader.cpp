@@ -12,10 +12,12 @@ void Window::readerOpened() {
     sideScroll = 0;
     sidePage = -1;
     selA = selB = {};
+    restorePlace();
     if (findOpen) startSearch();
 }
 
 void Window::readerClosed() {
+    KillTimer(hwnd, TIMER_PLACE);
     marks.clear();
     contents.clear();
     markKey.clear();
@@ -91,6 +93,46 @@ void Window::finishRename(bool keep) {
         saveMarks(markKey);
     }
     invalidate();
+}
+
+/* ================= Reading position (kept per document, like bookmarks) ================= */
+static std::wstring placeFile(const std::wstring& key) { return dataDir(L"places") + L"\\" + key + L".txt"; }
+
+// saved shortly after the view stops moving, so it survives even if the window is never closed properly
+void Window::watchPlace() {
+    if (scrollX == placeSeen[0] && scrollY == placeSeen[1] && zoom == placeSeen[2]) return;
+    placeSeen[0] = scrollX;
+    placeSeen[1] = scrollY;
+    placeSeen[2] = zoom;
+    SetTimer(hwnd, TIMER_PLACE, 800, nullptr);
+}
+
+// the page at the top of the view and how far into it, in page points, so it holds at any zoom or window size
+void Window::savePlace(const std::wstring& keyName) {
+    if (!doc || keyName.empty()) return;
+    int page = 0;
+    while (page + 1 < doc->count() && pageTop(page + 1) <= view.top) page++;
+    float into = (view.top - pageTop(page)) / zoom;
+    std::string s = std::to_string(page) + " " + std::to_string(into) + " " + std::to_string(zoom) + " " +
+                    (fit ? "1 " : "0 ") + std::to_string(scrollX);
+    writeFileSafe(placeFile(keyName), s.data(), s.size());
+}
+
+void Window::restorePlace() {
+    Bytes data;
+    if (!readFile(placeFile(markKey), data)) return;
+    std::string s(data.begin(), data.end());
+    int page = 0, fitted = 1;
+    float into = 0, z = 1, x = 0;
+    if (sscanf_s(s.c_str(), "%d %f %f %d %f", &page, &into, &z, &fitted, &x) != 5) return;
+    if (page < 0 || page >= doc->count() || !std::isfinite(into) || !std::isfinite(z) || !std::isfinite(x)) return;
+    fit = fitted != 0;
+    zoom = fit ? fitZoom() : clampTo(z, 0.25f, 4.0f);
+    scrollX = x;
+    scrollY = 0;
+    scrollY = pageTop(page) + into * zoom - view.top;
+    clampScroll();
+    if (scrollY > 0) toast(L"Resumed at page " + std::to_wstring(currentPage() + 1));   // the number the toolbar shows
 }
 
 /* ================= Sidebar ================= */

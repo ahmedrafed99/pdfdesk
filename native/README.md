@@ -23,9 +23,11 @@ Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together
 | `src/window.cpp`, `src/toolbar.cpp` | window and input; toolbars and menus |
 | `src/editor.cpp` | pages, tools, text editing, saving |
 | `src/reader.cpp` | sidebar, find, selection, links, printing |
-| `src/signatures.cpp`, `src/merge.cpp` | signatures and the Merge tab |
+| `src/signatures.cpp`, `src/merge.cpp` | signatures and the merge screen |
 | `src/session.cpp`, `src/main.cpp` | autosave and recovery, startup |
 | `tests/` | headless tests of the PDF core |
 
-Settings, signatures, bookmarks and autosaves are kept in `%LOCALAPPDATA%\PDFToolsNative`
+Each PDF reopens where it was last read, and starting the app on its own reopens the last PDF.
+
+Settings, signatures, bookmarks, reading positions and autosaves are kept in `%LOCALAPPDATA%\PDFToolsNative`
 (or in the folder named by `PDFTOOLS_DATA`).

@@ -435,27 +435,47 @@ bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& a
     return ok;
 }
 
+// copies every page of a file into "into" before page "at", and moves "at" past them
+static bool importFile(FPDF_DOCUMENT into, const MergeInput& in, size_t number, int& at, std::wstring& error) {
+    // loading with PDFium decrypts, so protected files merge with their content intact
+    FPDF_DOCUMENT src = FPDF_LoadMemDocument64(in.bytes->data(), in.bytes->size(), in.password.empty() ? nullptr : in.password.c_str());
+    if (!src) { error = L"file " + std::to_wstring(number) + L": " + loadError(); return false; }
+    int pages = FPDF_GetPageCount(src);
+    bool ok = pages > 0 && FPDF_ImportPagesByIndex(into, src, nullptr, 0, at);
+    if (ok && in.rotation)
+        for (int i = at; i < at + pages; i++) {
+            FPDF_PAGE page = FPDF_LoadPage(into, i);
+            if (!page) continue;
+            FPDFPage_SetRotation(page, (FPDFPage_GetRotation(page) + in.rotation / 90) % 4);
+            FPDF_ClosePage(page);
+        }
+    if (!ok) error = L"the pages of file " + std::to_wstring(number) + L" could not be copied";
+    else at += pages;
+    FPDF_CloseDocument(src);
+    return ok;
+}
+
+bool insertPdfs(const MergeInput& base, const std::vector<MergeInput>& added, int at, Bytes& out, std::wstring& error) {
+    initPdfium();
+    FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(base.bytes->data(), base.bytes->size(), base.password.empty() ? nullptr : base.password.c_str());
+    if (!doc) { error = loadError(); return false; }
+    at = std::max(0, std::min(at, FPDF_GetPageCount(doc)));
+    bool ok = true;
+    for (size_t n = 0; ok && n < added.size(); n++) ok = importFile(doc, added[n], n + 1, at, error);
+    if (ok) {
+        ok = save(doc, out);
+        if (!ok) error = L"the merged PDF could not be written";
+    }
+    FPDF_CloseDocument(doc);
+    return ok;
+}
+
 bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& error) {
     initPdfium();
     FPDF_DOCUMENT merged = FPDF_CreateNewDocument();
     bool ok = merged != nullptr;
-    for (size_t n = 0; ok && n < inputs.size(); n++) {
-        const MergeInput& in = inputs[n];
-        // loading with PDFium decrypts, so protected files merge with their content intact
-        FPDF_DOCUMENT src = FPDF_LoadMemDocument64(in.bytes->data(), in.bytes->size(), in.password.empty() ? nullptr : in.password.c_str());
-        if (!src) { error = L"file " + std::to_wstring(n + 1) + L": " + loadError(); ok = false; break; }
-        int at = FPDF_GetPageCount(merged), pages = FPDF_GetPageCount(src);
-        ok = pages > 0 && FPDF_ImportPagesByIndex(merged, src, nullptr, 0, at);
-        if (ok && in.rotation)
-            for (int i = at; i < at + pages; i++) {
-                FPDF_PAGE page = FPDF_LoadPage(merged, i);
-                if (!page) continue;
-                FPDFPage_SetRotation(page, (FPDFPage_GetRotation(page) + in.rotation / 90) % 4);
-                FPDF_ClosePage(page);
-            }
-        if (!ok) error = L"the pages of file " + std::to_wstring(n + 1) + L" could not be copied";
-        FPDF_CloseDocument(src);
-    }
+    int at = 0;
+    for (size_t n = 0; ok && n < inputs.size(); n++) ok = importFile(merged, inputs[n], n + 1, at, error);
     if (ok) {
         ok = save(merged, out);
         if (!ok) error = L"the merged PDF could not be written";

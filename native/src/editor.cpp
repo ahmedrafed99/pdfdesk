@@ -37,6 +37,7 @@ void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, 
     view = { sideWidth(), barHeight(), W, H };
     zoom = fitZoom();
     readerOpened();
+    if (!path.empty()) rememberLast(path);
     updateTitle();
     invalidate();
 }
@@ -46,6 +47,8 @@ void Window::closeDocument() {
     editing = selected = 0;
     menuOpen = false;
     dropSession();
+    savePlace(markKey);
+    forgetCurrentItem();
     readerClosed();
     dropTiles();
     for (auto& a : assetBitmaps) release(a.second);
@@ -1030,12 +1033,15 @@ void Window::save() {
     }
     SetCursor(before);
     if (!ok) return toast(L"Could not save the PDF: " + error, true);
-    saveMarks(wide(sha256Hex(result)));       // the saved copy keeps the bookmarks
+    std::wstring savedKey = wide(sha256Hex(result));
+    saveMarks(savedKey);                      // the saved copy keeps the bookmarks
+    savePlace(savedKey);                      // and the reading position
     saved = objects;
     if (neverSaved) {
         neverSaved = false;
         docPath = path;
         docName = fileName(path);
+        rememberLast(path);
     }
     autosave();
     updateTitle();

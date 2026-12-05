@@ -76,7 +76,7 @@ void Window::themeChanged() {
     thumbs.clear();
     for (auto& i : items) release(i->thumb);
     InvalidateRect(hwnd, nullptr, TRUE);
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
         if (e->hwnd) InvalidateRect(e->hwnd, nullptr, TRUE);
 }
 
@@ -239,6 +239,8 @@ LRESULT CALLBACK Window::editProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         } else if (h == self->markEdit.hwnd) {
             if (w == VK_RETURN) { self->finishRename(true); SetFocus(self->hwnd); return 0; }
             if (w == VK_ESCAPE) { self->finishRename(false); SetFocus(self->hwnd); return 0; }
+        } else if (h == self->afterEdit.hwnd) {
+            if (w == VK_RETURN || w == VK_ESCAPE) { SetFocus(self->hwnd); self->invalidate(); return 0; }
         }
         if (ctrl && w == 'A') { SendMessageW(h, EM_SETSEL, 0, -1); return 0; }
         if (ctrl && (w == 'F' || w == 'O' || w == 'S' || w == 'P' || w == 'N' || w == 'W') && !self->signOpen && !self->passDone) {
@@ -310,7 +312,7 @@ void Window::paint() {
     W = size.width;
     H = size.height;
     hits.clear();
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit }) e->used = false;
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit }) e->used = false;
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
     rt->Clear(ColorF(palette().back));
@@ -321,6 +323,7 @@ void Window::paint() {
     else if (doc) {
         view = { sideWidth(), top, W, H };
         paintPages();
+        watchPlace();
     } else paintEmpty();
 
     paintToolbar();
@@ -338,13 +341,13 @@ void Window::paint() {
     paintTip();
 
     HRESULT result = rt->EndDraw();
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
         if (!e->used && e->shown) {
             e->shown = false;
             if (GetFocus() == e->hwnd) SetFocus(hwnd);
             ShowWindow(e->hwnd, SW_HIDE);
         }
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
         if (e->used) RedrawWindow(e->hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     EndPaint(hwnd, &ps);
     if (result == D2DERR_RECREATE_TARGET) { dropTarget(); invalidate(); }
@@ -395,7 +398,7 @@ void Window::answerPassword(bool ok) {
 void Window::paintPassword() {
     const Palette& p = palette();
     hits.clear();
-    pageEdit.used = findEdit.used = nameEdit.used = markEdit.used = false;
+    pageEdit.used = findEdit.used = nameEdit.used = markEdit.used = afterEdit.used = false;
     fill({ 0, 0, W, H }, 0x14142a, 0, 0.45f);
     Box d = box((W - 420) / 2, std::max(20.0f, (H - 170) / 2), 420, 170);
     fill(d, p.bar, 12);
@@ -496,6 +499,7 @@ void Window::setMode(Mode m) {
     if (m == mode) return;
     finishEditing();
     finishRename(true);
+    if (m == Mode::Merge && doc) startMergeFromDocument();
     float before = barHeight();
     bool wasViewing = mode != Mode::Merge;
     mode = m;
@@ -542,6 +546,12 @@ bool Window::key(WPARAM vk) {
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
     if (ctrl && vk == 'N') { Window::create(false); return true; }
     if (ctrl && vk == 'O') { mode == Mode::Merge ? chooseMergeFiles() : chooseAndOpen(); return true; }
+    if (mode == Mode::Merge && vk == VK_ESCAPE) { setMode(Mode::Read); return true; }
+    // Esc closes whatever is open first, and leaves full screen when there is nothing else
+    if (fullscreen && vk == VK_ESCAPE && !menuOpen && !findOpen && !editing && !selected && !marking && !hasTextSelection()) {
+        toggleFullscreen();
+        return true;
+    }
     if (mode == Mode::Merge || !doc) return false;
     if (menuOpen && vk == VK_ESCAPE) { menuOpen = false; invalidate(); return true; }
     bool edits = mode == Mode::Edit;
@@ -671,7 +681,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         dropTarget();
         DeleteObject(editFont);
         editFont = CreateFontW(-(int)(13 * scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit })
+        for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
             if (e->hwnd) { SendMessageW(e->hwnd, WM_SETFONT, (WPARAM)editFont, TRUE); e->shown = false; }
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
@@ -749,6 +759,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         else if (w == TIMER_FIND) startSearch();
         else if (w == TIMER_SEARCH) searchMore();
         else if (w == TIMER_AUTOSAVE) autosave();
+        else if (w == TIMER_PLACE) savePlace(markKey);
         invalidate();
         return 0;
     case WM_APP_RENDER: renderOne(); return 0;
@@ -758,7 +769,14 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             query = textIn(findEdit);
             SetTimer(hwnd, TIMER_FIND, 200, nullptr);
         }
-        if (HIWORD(w) == EN_SETFOCUS && from == pageEdit.hwnd) PostMessageW(from, EM_SETSEL, 0, -1);
+        if (HIWORD(w) == EN_SETFOCUS && (from == pageEdit.hwnd || from == afterEdit.hwnd)) PostMessageW(from, EM_SETSEL, 0, -1);
+        if (HIWORD(w) == EN_SETFOCUS && from == afterEdit.hwnd) { insertWhere = 2; invalidate(); }
+        if (HIWORD(w) == EN_CHANGE && from == afterEdit.hwnd && GetFocus() == from) {
+            afterPage = _wtoi(textIn(afterEdit).c_str());
+            if (doc) afterPage = clampTo(afterPage, 1, doc->count());
+            mergeState = 0;
+            mergeStatus.clear();
+        }
         return 0;
     }
     case WM_CTLCOLOREDIT: {
@@ -780,6 +798,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         dropSession();
         saveMergeList();
         saveSettings();
+        if (doc && !docPath.empty()) rememberLast(docPath);     // with several windows, the last one closed wins
         closeDocument();
         DestroyWindow(hwnd);
         return 0;
@@ -787,6 +806,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         // Windows is shutting down: keep the edits, they are offered again at the next start
         finishEditing();
         autosave();
+        savePlace(markKey);
         saveMergeList();
         saveSettings();
         return TRUE;

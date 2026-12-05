@@ -9,7 +9,7 @@
 
 constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
-enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH };
+enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE };
 
 enum class Mode { Read, Edit, Merge };
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
@@ -88,6 +88,7 @@ struct MergeItem {
     int pages = 0, rotation = 0;
     Image preview;
     ID2D1Bitmap* thumb = nullptr;
+    bool current = false;               // the document open in this window: taken from memory, edits included
 };
 
 class Window {
@@ -125,7 +126,7 @@ private:
     float markerAt = 0;                    // left edge of the Highlight button
     bool fullscreen = false;
     WINDOWPLACEMENT placement{};
-    EditBox pageEdit, findEdit, nameEdit, passEdit, markEdit;
+    EditBox pageEdit, findEdit, nameEdit, passEdit, markEdit, afterEdit;
     HFONT editFont = nullptr;
     HBRUSH editBrush = nullptr;
 
@@ -308,6 +309,12 @@ private:
     void followLink(int page, const std::string& url);
     void print();
 
+    /* ----- reading position (reader.cpp) ----- */
+    float placeSeen[3]{};                  // scroll and zoom when last looked at
+    void watchPlace();
+    void savePlace(const std::wstring& keyName);
+    void restorePlace();
+
     /* ----- signatures (signatures.cpp) ----- */
     bool signOpen = false;
     int signTab = 0;
@@ -334,6 +341,14 @@ private:
     int mergeState = 0;                    // 0 none, 1 done, 2 failed
     int dragging = -1;
     bool mergeTouched = false;
+    std::wstring mergeFor;                 // the document (its key) the list was started from
+    int insertWhere = 0;                   // added files go: 0 at the end, 1 at the start, 2 after a page
+    int afterPage = 1;
+    bool hasCurrent() const { return !items.empty() && items[0]->current; }
+    void startMergeFromDocument();
+    void forgetCurrentItem();
+    void paintMergeCard(size_t i, float left, float y, float width, float first);
+    float paintInsertChoice(float left, float y, float width, float top);
     void addToMerge(const std::vector<std::wstring>& paths);
     void addItems(std::vector<std::wstring> paths, size_t next);
     void appendItem(const std::wstring& path, Document& d, int rotation);
@@ -358,3 +373,6 @@ private:
 std::vector<std::wstring> chooseFiles(HWND owner, const wchar_t* filterName, const wchar_t* filter, bool many);
 std::wstring chooseSavePath(HWND owner, const std::wstring& folder, const std::wstring& name);
 void openPath(const std::wstring& path);
+// the document that is opened again at the next start; an empty path forgets it
+void rememberLast(const std::wstring& path);
+std::wstring lastDocument();

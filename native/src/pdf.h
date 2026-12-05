@@ -88,3 +88,6 @@ struct MergeInput {
     int rotation;
 };
 bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& error);
+// puts the added files into base before its page "at" (count() for the end). The base keeps its
+// table of contents, links and password; its rotation field is not used
+bool insertPdfs(const MergeInput& base, const std::vector<MergeInput>& added, int at, Bytes& out, std::wstring& error);

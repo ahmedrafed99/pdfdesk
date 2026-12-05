@@ -1,4 +1,4 @@
-// The Merge tab.
+// The merge screen.
 #include "app.h"
 #include <cmath>
 
@@ -56,7 +56,9 @@ void Window::saveMergeList() {
     if (!mergeTouched) return;          // a window that never used the tab leaves the stored list alone
     if (items.empty()) { DeleteFileW(listFile().c_str()); return; }
     std::wstring all;
-    for (auto& i : items) all += std::to_wstring(i->rotation) + L"\t" + i->path + L"\n";
+    for (auto& i : items)
+        if (!i->current) all += std::to_wstring(i->rotation) + L"\t" + i->path + L"\n";
+    if (all.empty()) { DeleteFileW(listFile().c_str()); return; }
     std::string bytes = utf8(all);
     writeFileSafe(listFile(), bytes.data(), bytes.size());
 }
@@ -81,6 +83,31 @@ void Window::restoreMergeList() {
     }
 }
 
+// opening Merge from a document puts it at the head of a new list; coming back to it keeps the list
+void Window::startMergeFromDocument() {
+    afterPage = currentPage() + 1;
+    if (afterEdit.hwnd) SetWindowTextW(afterEdit.hwnd, std::to_wstring(afterPage).c_str());
+    mergeState = 0;
+    mergeStatus.clear();
+    mergeScroll = 0;
+    if (mergeFor == markKey && hasCurrent()) return;
+    for (auto& i : items) release(i->thumb);
+    items.clear();
+    appendItem(docPath, *doc, 0);
+    items[0]->current = true;
+    items[0]->name = docName;
+    mergeFor = markKey;
+    insertWhere = 0;
+    saveMergeList();
+}
+
+void Window::forgetCurrentItem() {
+    mergeFor.clear();
+    if (!hasCurrent()) return;
+    release(items[0]->thumb);
+    items.erase(items.begin());
+}
+
 void Window::clearMerge() {
     for (auto& i : items) release(i->thumb);
     items.clear();
@@ -97,25 +124,37 @@ void Window::merge(bool thenEdit) {
     std::vector<Bytes> files(items.size());
     std::vector<MergeInput> inputs;
     std::wstring error;
-    for (size_t i = 0; i < items.size() && error.empty(); i++) {
+    bool into = hasCurrent() && doc;
+    for (size_t i = into ? 1 : 0; i < items.size() && error.empty(); i++) {
         if (!readFile(items[i]->path, files[i])) error = items[i]->name + L" can no longer be read";
         inputs.push_back({ &files[i], items[i]->password, items[i]->rotation });
     }
     Bytes out;
-    bool ok = error.empty() && mergePdfs(inputs, out, error);
+    std::string password;               // a protected current document stays protected
+    bool ok = error.empty();
+    if (ok && into) {
+        // the open document as it looks now, with its unsaved edits
+        ok = objects.empty() || buildPdf(*doc, objects, assets, files[0], error);
+        const Bytes& base = objects.empty() ? doc->bytes() : files[0];
+        password = doc->password();
+        int at = insertWhere == 1 ? 0 : insertWhere == 2 ? clampTo(afterPage, 1, doc->count()) : doc->count();
+        ok = ok && insertPdfs({ &base, password, 0 }, inputs, at, out, error);
+    } else if (ok) ok = mergePdfs(inputs, out, error);
     files.clear();
     SetCursor(previous);
     auto report = [this](int state, const std::wstring& text) { mergeState = state; mergeStatus = text; invalidate(); };
     if (!ok) return report(2, L"Error: " + error);
     std::wstring done = L"✓ Merged " + std::to_wstring(items.size()) + L" files (" + formatSize(out.size()) + L")";
     if (!thenEdit) {
-        std::wstring path = chooseSavePath(hwnd, folderOf(items[0]->path), L"merged.pdf");
+        std::wstring name = L"merged.pdf";
+        if (into) name = (endsWithPdf(docName) ? docName.substr(0, docName.size() - 4) : docName) + L" (merged).pdf";
+        std::wstring path = chooseSavePath(hwnd, folderOf(items[0]->path), name);
         if (path.empty()) return;
         if (!writeFileSafe(path, out.data(), out.size())) return report(2, L"Error: the file could not be written");
         return report(1, done);
     }
     bool need = false;
-    auto d = Document::open(std::move(out), "", need, error);
+    auto d = Document::open(std::move(out), password, need, error);
     if (!d) return report(2, L"Error: " + error);
     report(1, done);
     // an open document is never replaced: the result gets its own window then
@@ -127,38 +166,22 @@ void Window::merge(bool thenEdit) {
     target->changed();
 }
 
-void Window::paintMerge(float top) {
+// one file in the list; "first" is the top of the first card that can be dragged
+void Window::paintMergeCard(size_t i, float left, float y, float width, float first) {
     const Palette& p = palette();
-    float width = std::min(780.0f, W - 32), left = std::floor((W - width) / 2);
-    float content = 32 + 120 + 20 + items.size() * 100.0f + (items.empty() ? 0 : 70);
-    mergeScroll = clampTo(mergeScroll, 0.0f, std::max(0.0f, content - (H - top)));
-    float y = top + 28 - mergeScroll;
-    rt->PushAxisAlignedClip({ 0, top, W, H }, D2D1_ANTIALIAS_MODE_ALIASED);
-
-    Box zone = box(left, y, width, 120);
-    bool hover = inside(zone, mouse);
-    fill(zone, hover ? p.hover : p.bar, 14);
-    stroke(zone, hover ? p.accent : p.border, 14, 2, true);
-    label(L"Drop PDF files here or click to browse", box(left, y + 34, width, 28), p.text, Align::Center, 16, true);
-    label(L"Add two or more, then drag to reorder. Files stay on this computer.", box(left, y + 66, width, 22), p.muted, Align::Center, 12);
-    hit(zone, [this](Pt) { chooseMergeFiles(); });
-    y += 140;
-
-    float first = y;
-    for (size_t i = 0; i < items.size(); i++, y += 100) {
-        MergeItem& item = *items[i];
-        if (y > H || y + 90 < top) continue;
-        Box card = box(left, y, width, 90);
-        fill(card, p.bar, 12);
-        stroke(card, dragging == (int)i ? p.accent : p.border, 12, dragging == (int)i ? 2.0f : 1.0f);
+    MergeItem& item = *items[i];
+    Box card = box(left, y, width, 90);
+    fill(card, p.bar, 12);
+    stroke(card, dragging == (int)i ? p.accent : p.border, 12, dragging == (int)i ? 2.0f : 1.0f);
+    if (!item.current) {
         Box handle = box(left + 8, y + 25, 28, 40);
         label(L"⠿", handle, p.muted, Align::Center, 18);
         hit(handle, [this, i, first](Pt) {
             dragging = (int)i;
             drag.move = [this, first](Pt at) {
-                if (dragging < 0 || items.empty()) return;
-                float start = first;
-                int to = clampTo((int)std::floor((at.y - start) / 100), 0, (int)items.size() - 1);
+                int head = hasCurrent() ? 1 : 0;    // the current document does not move
+                if (dragging < head || (int)items.size() <= head) return;
+                int to = head + clampTo((int)std::floor((at.y - first) / 100), 0, (int)items.size() - 1 - head);
                 if (to == dragging) return;
                 auto moving = std::move(items[dragging]);
                 items.erase(items.begin() + dragging);
@@ -170,31 +193,34 @@ void Window::paintMerge(float top) {
             };
             drag.up = [this](Pt) { dragging = -1; saveMergeList(); };
         }, L"Drag to reorder", IDC_SIZENS);
+    }
 
-        Box thumb = box(left + 44, y + 12, 50, 66);
-        fill(thumb, settings.dark ? 0x0c0c0c : 0xeeeeee, 5);
-        if (!item.thumb && !item.preview.empty()) {
-            Image img = item.preview;
-            if (settings.dark && settings.darkPages)
-                for (size_t n = 0; n < img.px.size(); n += 4) {
-                    uint32_t c = shade((img.px[n + 2] << 16) | (img.px[n + 1] << 8) | img.px[n]);
-                    img.px[n] = c & 255; img.px[n + 1] = (c >> 8) & 255; img.px[n + 2] = c >> 16;
-                }
-            item.thumb = upload(img);
-        }
-        if (item.thumb) {
-            float w = (float)item.preview.w, h = (float)item.preview.h;
-            bool side = item.rotation % 180 != 0;
-            float k = std::min(50 / (side ? h : w), 66 / (side ? w : h));
-            D2D1_POINT_2F mid{ left + 69, y + 45 };
-            rt->SetTransform(D2D1::Matrix3x2F::Rotation((float)item.rotation, mid));
-            rt->DrawBitmap(item.thumb, box(mid.x - w * k / 2, mid.y - h * k / 2, w * k, h * k));
-            rt->SetTransform(D2D1::Matrix3x2F::Identity());
-        }
-        float right = left + width;
-        label(item.name, { left + 108, y + 22, right - 150, y + 46 }, p.text, Align::Left, 13.5f, true);
-        label(formatSize(item.size) + L"  ·  " + std::to_wstring(item.pages) + (item.pages == 1 ? L" page" : L" pages"),
-              { left + 108, y + 48, right - 150, y + 68 }, p.muted, Align::Left, 12);
+    float x = item.current ? left + 16 : left + 44;
+    Box thumb = box(x, y + 12, 50, 66);
+    fill(thumb, settings.dark ? 0x0c0c0c : 0xeeeeee, 5);
+    if (!item.thumb && !item.preview.empty()) {
+        Image img = item.preview;
+        if (settings.dark && settings.darkPages)
+            for (size_t n = 0; n < img.px.size(); n += 4) {
+                uint32_t c = shade((img.px[n + 2] << 16) | (img.px[n + 1] << 8) | img.px[n]);
+                img.px[n] = c & 255; img.px[n + 1] = (c >> 8) & 255; img.px[n + 2] = c >> 16;
+            }
+        item.thumb = upload(img);
+    }
+    if (item.thumb) {
+        float w = (float)item.preview.w, h = (float)item.preview.h;
+        bool side = item.rotation % 180 != 0;
+        float k = std::min(50 / (side ? h : w), 66 / (side ? w : h));
+        D2D1_POINT_2F mid{ x + 25, y + 45 };
+        rt->SetTransform(D2D1::Matrix3x2F::Rotation((float)item.rotation, mid));
+        rt->DrawBitmap(item.thumb, box(mid.x - w * k / 2, mid.y - h * k / 2, w * k, h * k));
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+    float right = left + width, text = x + 64, end = right - (item.current ? 50 : 150);
+    label(item.name, { text, y + 22, end, y + 46 }, p.text, Align::Left, 13.5f, true);
+    label(formatSize(item.size) + L"  ·  " + std::to_wstring(item.pages) + (item.pages == 1 ? L" page" : L" pages"),
+          { text, y + 48, end, y + 68 }, p.muted, Align::Left, 12);
+    if (!item.current) {
         auto turn = [this, i](int by) {
             if (i >= items.size()) return;
             items[i]->rotation = (items[i]->rotation + by + 360) % 360;
@@ -209,26 +235,113 @@ void Window::paintMerge(float top) {
         label(std::to_wstring(item.rotation) + L"°", box(right - 142, y + 52, 60, 18), p.muted, Align::Center, 11);
         Box badge = box(right - 70, y + 32, 26, 26);
         fill(badge, p.accent, 13);
-        label(std::to_wstring(i + 1), badge, p.onAccent, Align::Center, 12, true);
-        button(box(right - 38, y + 30, 28, 30), L"✕", FLAT | DANGER, [this, i] {
-            if (i >= items.size()) return;
-            release(items[i]->thumb);
-            items.erase(items.begin() + i);
-            mergeTouched = true;
-            mergeState = 0;
-            mergeStatus.clear();
-            saveMergeList();
-            invalidate();
-        }, L"Remove");
+        label(std::to_wstring(i + (hasCurrent() ? 0 : 1)), badge, p.onAccent, Align::Center, 12, true);
+    }
+    button(box(right - 38, y + 30, 28, 30), L"✕", FLAT | DANGER, [this, i] {
+        if (i >= items.size()) return;
+        release(items[i]->thumb);
+        items.erase(items.begin() + i);
+        mergeTouched = true;
+        mergeState = 0;
+        mergeStatus.clear();
+        saveMergeList();
+        invalidate();
+    }, item.current ? L"Leave this document out" : L"Remove");
+}
+
+// where the added files go in the current document; returns the height used
+float Window::paintInsertChoice(float left, float y, float width, float top) {
+    const Palette& p = palette();
+    Box panel = box(left, y, width, 116);
+    fill(panel, p.bar, 12);
+    stroke(panel, p.border, 12);
+    label(L"Insert", box(left + 18, y + 14, 70, 26), p.text, Align::Left, 13, true);
+    static const wchar_t* names[] = { L"At the end", L"At the start", L"After page" };
+    auto choose = [this](int where) {
+        insertWhere = where;
+        mergeState = 0;
+        mergeStatus.clear();
+        invalidate();
+    };
+    for (int i = 0; i < 3; i++) {
+        float row = y + 14 + i * 31.0f;
+        D2D1_POINT_2F c{ left + 100, row + 13 };
+        brush->SetColor(ColorF(insertWhere == i ? p.accent : p.muted));
+        rt->DrawEllipse(D2D1::Ellipse(c, 7, 7), brush, 1.5f);
+        if (insertWhere == i) {
+            brush->SetColor(ColorF(settings.dark ? 0xd6d6d6 : p.accent));
+            rt->FillEllipse(D2D1::Ellipse(c, 4, 4), brush);
+        }
+        label(names[i], box(left + 116, row, 90, 26), p.text, Align::Left);
+        hit(box(left + 90, row, 112, 26), [choose, i](Pt) { choose(i); });
+    }
+    float row = y + 14 + 2 * 31.0f;
+    Box field = box(left + 208, row, 60, 26);
+    makeEdit(afterEdit, ES_CENTER | ES_NUMBER);
+    if (GetFocus() != afterEdit.hwnd) {
+        std::wstring shown = std::to_wstring(afterPage);
+        if (textIn(afterEdit) != shown) SetWindowTextW(afterEdit.hwnd, shown.c_str());
+    }
+    // the edit control is a real window, so it is only shown while it cannot cover the toolbar
+    if (field.top >= top && field.bottom <= H) place(afterEdit, field);
+    label(L"of " + std::to_wstring(doc->count()), box(field.right + 8, row, 90, 26), p.muted, Align::Left, 12);
+    return 116;
+}
+
+void Window::paintMerge(float top) {
+    const Palette& p = palette();
+    float width = std::min(780.0f, W - 32), left = std::floor((W - width) / 2);
+    bool into = hasCurrent() && doc;
+    float y = top + 28 - mergeScroll, begin = y;
+    rt->PushAxisAlignedClip({ 0, top, W, H }, D2D1_ANTIALIAS_MODE_ALIASED);
+
+    auto dropZone = [&](float height, const wchar_t* title, const wchar_t* hint) {
+        Box zone = box(left, y, width, height);
+        bool hover = inside(zone, mouse);
+        fill(zone, hover ? p.hover : p.bar, 14);
+        stroke(zone, hover ? p.accent : p.border, 14, 2, true);
+        float middle = y + height / 2;
+        label(title, box(left, middle - 26, width, 28), p.text, Align::Center, 16, true);
+        label(hint, box(left, middle + 6, width, 22), p.muted, Align::Center, 12);
+        hit(zone, [this](Pt) { chooseMergeFiles(); });
+        y += height + 20;
+    };
+    auto heading = [&](const wchar_t* text) {
+        label(text, box(left + 2, y, width, 20), p.muted, Align::Left, 12, true);
+        y += 28;
+    };
+    auto cards = [&](size_t from) {
+        float first = y;
+        for (size_t i = from; i < items.size(); i++, y += 100)
+            if (y <= H && y + 90 >= top) paintMergeCard(i, left, y, width, first);
+    };
+
+    if (into) {
+        heading(L"Current document");
+        paintMergeCard(0, left, y, width, y);
+        y += 110;
+        if (items.size() > 1) {
+            heading(L"Adding");
+            cards(1);
+            y += 4;
+            y += paintInsertChoice(left, y, width, top) + 20;
+        }
+        dropZone(90, L"Drop PDF files here or click to add", L"The result is a new PDF. Your original files stay as they are.");
+    } else {
+        dropZone(120, L"Drop PDF files here or click to browse", L"Add two or more, then drag to reorder. Files stay on this computer.");
+        cards(0);
     }
     if (!items.empty()) {
-        y = first + items.size() * 100.0f + 8;
+        if (!into) y += 8;
         int few = items.size() < 2 ? DISABLED : 0;
         button(box(left, y, 150, 40), L"Merge & Save", PRIMARY | few, [this] { merge(false); });
         button(box(left + 160, y, 130, 40), L"Merge & Edit", few, [this] { merge(true); });
         button(box(left + 300, y, 100, 40), L"Clear all", 0, [this] { clearMerge(); });
         label(mergeStatus, box(left + 410, y, width - 410, 40), mergeState == 1 ? 0x16a34a : mergeState == 2 ? 0xdc2626 : p.muted, Align::Right, 12);
+        y += 62;
     }
+    float content = 28 + y - begin;
     scrollbar({ W - 13, top, W, H }, content, H - top, mergeScroll);
+    mergeScroll = clampTo(mergeScroll, 0.0f, std::max(0.0f, content - (H - top)));
     rt->PopAxisAlignedClip();
 }
