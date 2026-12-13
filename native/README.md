@@ -12,6 +12,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-native.ps1 -Test -Installer
 ```
 
 The first build downloads a pinned PDFium (`tools/fetch-pdfium.ps1`, checksum verified).
+The Literata font built into the exe is in `res/fonts`, trimmed from the original by `tools/make-font.py`.
 Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together.
 `-Installer` needs NSIS and produces `PDF-Tools-Native-Setup.exe`.
 
@@ -24,8 +25,12 @@ Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together
 | `src/editor.cpp` | pages, tools, text editing, saving |
 | `src/reader.cpp` | sidebar, find, selection, links, printing |
 | `src/signatures.cpp`, `src/merge.cpp` | signatures and the merge screen |
+| `src/theme.cpp` | themes, the font, paper texture, pencil, the theme chooser |
 | `src/session.cpp`, `src/main.cpp` | autosave and recovery, startup |
 | `tests/` | headless tests of the PDF core |
+
+The **Aa** button picks one of four themes: Paper, Pencil, Night paper or Black.
+Themes only change what is on screen: saved and printed PDFs keep their own colours and smooth lines.
 
 Each PDF reopens where it was last read, and starting the app on its own reopens the last PDF.
 

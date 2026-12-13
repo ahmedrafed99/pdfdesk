@@ -36,6 +36,7 @@ if ($LASTEXITCODE) { throw 'build failed' }
 Copy-Item "$pdfium\bin\pdfium.dll" $build -Force
 Copy-Item "$pdfium\LICENSE" "$build\licenses\pdfium.txt" -Force
 Copy-Item "$pdfium\licenses\*" "$build\licenses" -Recurse -Force
+Copy-Item "$native\res\fonts\Literata-OFL.txt" "$build\licenses" -Force
 
 if ($Test) {
     $testObj = Join-Path $obj 'test'

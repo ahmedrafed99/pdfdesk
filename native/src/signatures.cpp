@@ -182,10 +182,10 @@ void Window::saveSignature() {
 }
 
 void Window::paintSignatures() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     hits.clear();
     pageEdit.used = findEdit.used = markEdit.used = false;
-    fill({ 0, 0, W, H }, 0x14142a, 0, 0.45f);
+    fill({ 0, 0, W, H }, p.scrim, 0, 0.45f);
     hit({ 0, 0, W, H }, [this](Pt) { closeSignatures(); }, L"", IDC_ARROW);
 
     float listH = clampTo(H - 32 - 370, 60.0f, 224.0f);
@@ -250,8 +250,8 @@ void Window::paintSignatures() {
     for (int t = 0; t < 2; t++) {
         Box b = box(x + t * 124.0f, y, 120, 30);
         bool on = signTab == t;
-        label(names[t], b, on ? (settings.dark ? 0xdddddd : p.accent) : p.text, Align::Center, 12.5f, on);
-        if (on) fill({ b.left, b.bottom - 2, b.right, b.bottom }, settings.dark ? 0x888888 : p.accent);
+        label(names[t], b, on ? p.text : p.muted, Align::Center, 12.5f, on);
+        if (on) fill({ b.left, b.bottom - 2, b.right, b.bottom }, p.on);
         hit(b, [this, t](Pt) { signTab = t; invalidate(); });
     }
     fill(box(x, y + 30, 520, 1), p.border);

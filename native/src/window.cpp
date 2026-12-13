@@ -9,13 +9,6 @@
 
 std::vector<Window*> Window::all;
 
-const Palette& palette() {
-    static const Palette light{ 0xe9ebf0, 0xffffff, 0xdfe2e8, 0x1a1a2e, 0x777d8c, 0xffffff, 0xf5f4ff, 0x5b50f0, 0x4a40d8, 0xffffff, 0xffffff, 0xffffff };
-    // black surround, bars barely lifted from it and the page a clear step lighter
-    static const Palette dark{ 0x000000, 0x0d0d0d, 0x242424, 0xb4b4b4, 0x737373, 0x1c1c1c, 0x272727, 0x333333, 0x404040, 0xeeeeee, 0x161616, 0x0a0a0a };
-    return settings.dark ? dark : light;
-}
-
 Window* Window::create(bool restoreMerge) {
     static bool registered = false;
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -63,12 +56,27 @@ void Window::focus() {
     SetForegroundWindow(hwnd);
 }
 
+static COLORREF colorRef(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+void Window::makeEditFont() {
+    uiCollection();                         // makes the bundled fonts known to GDI as well
+    HFONT old = editFont;
+    editFont = CreateFontW(-(int)(13 * scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, UI_FONT);
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
+        if (e->hwnd) { SendMessageW(e->hwnd, WM_SETFONT, (WPARAM)editFont, TRUE); e->shown = false; }
+    if (old) DeleteObject(old);
+}
+
 void Window::themeChanged() {
-    BOOL dark = settings.dark;
+    BOOL dark = palette().dark;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+    // the title bar takes the colour of the toolbar (Windows 11; ignored before that)
+    COLORREF caption = colorRef(palette().bar), title = colorRef(palette().text);
+    DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
+    DwmSetWindowAttribute(hwnd, 36 /* DWMWA_TEXT_COLOR */, &title, sizeof title);
+    makeEditFont();
     if (editBrush) DeleteObject(editBrush);
-    COLORREF c = palette().field;
-    editBrush = CreateSolidBrush(RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
+    editBrush = CreateSolidBrush(colorRef(palette().field));
     dropTiles();
     for (auto& a : assetBitmaps) release(a.second);
     assetBitmaps.clear();
@@ -103,6 +111,8 @@ void Window::dropTarget() {
     for (auto& i : items) release(i->thumb);
     for (auto& s : signatures) release(s.bitmap);
     release(signPreview);
+    release(toothBrush);
+    release(pencilLayer);
     release(brush);
     release(rt);
 }
@@ -131,7 +141,8 @@ static IDWriteTextFormat* uiFormat(float size, bool bold) {
     static std::map<std::pair<int, bool>, IDWriteTextFormat*> cache;
     auto& f = cache[{ (int)(size * 10), bold }];
     if (!f) {
-        writeFactory()->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+        IDWriteFontCollection* bundled = uiCollection();
+        writeFactory()->CreateTextFormat(bundled ? UI_FONT : L"Segoe UI", bundled, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", &f);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -166,14 +177,14 @@ void Window::hit(const Box& b, std::function<void(Pt)> down, const std::wstring&
 }
 
 void Window::button(const Box& b, const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tipText) {
-    const Palette& p = palette();
-    bool disabled = flags & DISABLED, solid = flags & (PRIMARY | ACTIVE), hover = !disabled && !drag && inside(b, mouse);
+    const Theme& p = palette();
+    bool disabled = flags & DISABLED, solid = !disabled && (flags & (PRIMARY | ACTIVE)), hover = !disabled && !drag && inside(b, mouse);
     uint32_t back = solid ? (hover ? p.accentHover : p.accent) : hover ? p.hover : p.field;
     uint32_t ink = solid ? p.onAccent : p.text;
     if (hover && (flags & DANGER)) ink = 0xdc2626;
     if (disabled) ink = p.muted;
     if (!(flags & FLAT) || solid || hover) fill(b, back, 7);
-    if (!(flags & FLAT) && !solid) stroke(b, hover ? ((flags & DANGER) ? 0xdc2626 : settings.dark ? 0x555555 : p.accent) : p.border, 7);
+    if (!(flags & FLAT) && !solid) stroke(b, hover ? ((flags & DANGER) ? 0xdc2626 : p.edge) : p.border, 7);
     label(text, { b.left + 2, b.top, b.right - 2, b.bottom - 1 }, ink, Align::Center, (flags & SMALL) ? 12.0f : 13.0f, solid);
     hit(b, [this, b, action = std::move(action), disabled](Pt) {
         if (disabled) return;
@@ -184,7 +195,7 @@ void Window::button(const Box& b, const std::wstring& text, int flags, std::func
 void Window::slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change) {
     float mid = (b.top + b.bottom) / 2, t = clampTo((value - lo) / (hi - lo), 0.0f, 1.0f);
     float x = b.left + 7 + t * (widthOf(b) - 14);
-    uint32_t on = settings.dark ? 0x888888 : palette().accent;
+    uint32_t on = palette().on;
     fill({ b.left, mid - 2, b.right, mid + 2 }, palette().border, 2);
     fill({ b.left, mid - 2, x, mid + 2 }, on, 2);
     brush->SetColor(ColorF(on));
@@ -205,7 +216,7 @@ void Window::scrollbar(const Box& track, float content, float viewSize, float& s
     float range = content - viewSize, at = clampTo(scroll / range, 0.0f, 1.0f) * (length - thumb);
     Box t = vertical ? box(track.left + 2, track.top + at, widthOf(track) - 4, thumb)
                      : box(track.left + at, track.top + 2, thumb, heightOf(track) - 4);
-    fill(t, settings.dark ? 0x2e2e2e : 0x9aa0ad, 4, inside(track, mouse) ? 0.9f : 0.65f);
+    fill(t, palette().thumb, 4, inside(track, mouse) ? 0.9f : 0.65f);
     hit(track, [this, t, &scroll, vertical, length, thumb, range, track](Pt p) {
         float coordinate = vertical ? p.y : p.x;
         if (!inside(t, p)) scroll = clampTo((coordinate - (vertical ? track.top : track.left) - thumb / 2) / (length - thumb) * range, 0.0f, range);
@@ -267,10 +278,16 @@ HWND Window::makeEdit(EditBox& e, DWORD style) {
 void Window::place(EditBox& e, const Box& b) {
     fill(b, palette().field, 6);
     stroke(b, palette().border, 6);
-    float textHeight = 18;
-    float mid = (b.top + b.bottom) / 2;
-    RECT r{ (LONG)((b.left + 7) * scale), (LONG)((mid - textHeight / 2) * scale),
-            (LONG)((b.right - 7) * scale), (LONG)((mid + textHeight / 2) * scale) };
+    // an edit control writes from its top edge: give it exactly one line of its font, centred in the field
+    TEXTMETRICW metrics{};
+    HDC dc = GetDC(e.hwnd);
+    HGDIOBJ before = SelectObject(dc, editFont);
+    GetTextMetricsW(dc, &metrics);
+    SelectObject(dc, before);
+    ReleaseDC(e.hwnd, dc);
+    LONG line = std::min<LONG>(metrics.tmHeight, (LONG)((heightOf(b) - 2) * scale));
+    LONG top = (LONG)std::lround((b.top + b.bottom) / 2 * scale - line / 2.0f);
+    RECT r{ (LONG)((b.left + 7) * scale), top, (LONG)((b.right - 7) * scale), top + line };
     e.used = true;
     if (!e.shown || !EqualRect(&r, &e.at)) {
         e.at = r;
@@ -335,6 +352,7 @@ void Window::paint() {
         paintStylePanel(top);
     }
     paintMenu();
+    paintLooks();
     if (signOpen) paintSignatures();
     if (passDone) paintPassword();
     paintToast();
@@ -357,8 +375,8 @@ void Window::paintToast() {
     if (toastText.empty()) return;
     float w = std::min(measure(toastText) + 36, W - 32);
     Box b = box((W - w) / 2, H - 62, w, 38);
-    fill(b, toastError ? 0xb91c1c : settings.dark ? 0x1c1c1c : 0x1a1a2e, 9);
-    label(toastText, { b.left + 12, b.top, b.right - 12, b.bottom }, settings.dark && !toastError ? 0xcccccc : 0xffffff);
+    fill(b, toastError ? 0xb91c1c : palette().toast, 9);
+    label(toastText, { b.left + 12, b.top, b.right - 12, b.bottom }, toastError ? 0xffffff : palette().toastInk);
 }
 
 void Window::paintTip() {
@@ -368,8 +386,8 @@ void Window::paintTip() {
     float y = tipFor.bottom + 6;
     if (y + 24 > H) y = tipFor.top - 30;
     Box b = box(x, y, w, 24);
-    fill(b, settings.dark ? 0x1c1c1c : 0x1a1a2e, 5);
-    label(tip, b, 0xf0f0f0, Align::Center, 12);
+    fill(b, palette().toast, 5);
+    label(tip, b, palette().toastInk, Align::Center, 12);
 }
 
 /* ================= Password ================= */
@@ -396,10 +414,10 @@ void Window::answerPassword(bool ok) {
 }
 
 void Window::paintPassword() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     hits.clear();
     pageEdit.used = findEdit.used = nameEdit.used = markEdit.used = afterEdit.used = false;
-    fill({ 0, 0, W, H }, 0x14142a, 0, 0.45f);
+    fill({ 0, 0, W, H }, p.scrim, 0, 0.45f);
     Box d = box((W - 420) / 2, std::max(20.0f, (H - 170) / 2), 420, 170);
     fill(d, p.bar, 12);
     stroke(d, p.border, 12);
@@ -481,7 +499,7 @@ void Window::mouseUp(Pt p) {
 void Window::wheel(float delta, bool horizontal, Pt p) {
     float amount = -delta / WHEEL_DELTA * 90;
     if (passDone) return;
-    menuOpen = false;
+    menuOpen = looksOpen = false;
     if (signOpen) signScroll = std::max(0.0f, signScroll + amount);
     else if (mode == Mode::Merge) mergeScroll = std::max(0.0f, mergeScroll + amount);
     else if (doc && GetKeyState(VK_CONTROL) < 0) setZoom(zoom * std::exp(delta / WHEEL_DELTA * 0.15f), false, &p);
@@ -543,6 +561,7 @@ bool Window::key(WPARAM vk) {
         else if (ctrl && vk == 'V') pasteImage();
         return true;
     }
+    if (looksOpen && vk == VK_ESCAPE) { looksOpen = false; invalidate(); return true; }
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
     if (ctrl && vk == 'N') { Window::create(false); return true; }
     if (ctrl && vk == 'O') { mode == Mode::Merge ? chooseMergeFiles() : chooseAndOpen(); return true; }
@@ -630,7 +649,7 @@ LRESULT CALLBACK Window::proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         self->hwnd = h;
         SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         self->scale = GetDpiForWindow(h) / 96.0f;
-        self->editFont = CreateFontW(-(int)(13 * self->scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        self->makeEditFont();
     }
     if (!self) return DefWindowProcW(h, msg, w, l);
     if (msg == WM_NCDESTROY) {
@@ -679,10 +698,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         scale = HIWORD(w) / 96.0f;
         auto r = reinterpret_cast<RECT*>(l);
         dropTarget();
-        DeleteObject(editFont);
-        editFont = CreateFontW(-(int)(13 * scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
-            if (e->hwnd) { SendMessageW(e->hwnd, WM_SETFONT, (WPARAM)editFont, TRUE); e->shown = false; }
+        makeEditFont();
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
@@ -780,7 +796,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CTLCOLOREDIT: {
-        const Palette& p = palette();
+        const Theme& p = palette();
         HDC dc = (HDC)w;
         SetTextColor(dc, RGB((p.text >> 16) & 255, (p.text >> 8) & 255, p.text & 255));
         SetBkColor(dc, RGB((p.field >> 16) & 255, (p.field >> 8) & 255, p.field & 255));

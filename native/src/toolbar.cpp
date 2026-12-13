@@ -27,7 +27,7 @@ float Window::styleWidth() {
 void Window::paintStylePanel(float top) {
     float w = styleWidth();
     if (!w || W >= WIDE) return;
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box panel = box(sideWidth() + 12, top + 8, w, 44);
     fill(panel, p.bar, 10);
     stroke(panel, p.border, 10);
@@ -36,7 +36,7 @@ void Window::paintStylePanel(float top) {
 }
 
 void Window::paintToolbar() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     float bottom = barHeight() - 1;
     Box all{ 0, 0, W, bottom };
     fill(all, p.bar);
@@ -47,18 +47,12 @@ void Window::paintToolbar() {
     // how far into the document the reader is
     if (mode == Mode::Read && doc) {
         float range = contentH() - (H - barHeight());
-        if (range > 0) fill({ 0, bottom, W * clampTo(scrollY / range, 0.0f, 1.0f), bottom + 2 }, settings.dark ? 0x8ab4f8 : p.accent);
+        if (range > 0) fill({ 0, bottom, W * clampTo(scrollY / range, 0.0f, 1.0f), bottom + 2 }, p.mark);
     }
 }
 
-void Window::toggleTheme() {
-    settings.dark = !settings.dark;
-    saveSettings();
-    for (auto w : all) w->themeChanged();
-}
-
 void Window::paintMainRow() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     const float y = 10, h = 32;
     bool has = mode != Mode::Merge && doc;
 
@@ -83,12 +77,13 @@ void Window::paintMainRow() {
         r -= w + 4;
     };
     if (!has) {
-        addRight(settings.dark ? L"☀ Light" : L"🌙 Dark", 0, [this] { toggleTheme(); }, L"Light or dark mode");
+        addRight(L"Aa", looksOpen ? ACTIVE : 0, [this] { looksOpen = true; }, L"Theme");
         return;
     }
 
     // from the right: menu, editing, reading tools, then zoom
-    addRight(L"⋯", FLAT | (menuOpen ? ACTIVE : 0), [this] { menuOpen = true; }, L"Print, merge, appearance, close", 36);
+    addRight(L"⋯", FLAT | (menuOpen ? ACTIVE : 0), [this] { menuOpen = true; }, L"Print, merge, close", 36);
+    addRight(L"Aa", FLAT | (looksOpen ? ACTIVE : 0), [this] { looksOpen = true; }, L"Theme", 36);
     r -= 6;
     bool editingMode = mode == Mode::Edit;
     addRight(editingMode ? L"✓ Done" : L"✎ Edit", editingMode ? PRIMARY : 0, [this] { setMode(mode == Mode::Edit ? Mode::Read : Mode::Edit); },
@@ -126,7 +121,7 @@ void Window::paintMainRow() {
 }
 
 void Window::paintEditRow(float top) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     fill({ 0, top - 1, W, top }, p.border);
     const float y = top + 4, h = 32;
 
@@ -135,7 +130,7 @@ void Window::paintEditRow(float top) {
     float widths[5], total = 6;
     for (int i = 0; i < 5; i++) total += (widths[i] = measure(names[i], 13, true) + 18) + 2;
     float x = 12;
-    fill(box(x, y - 1, total, h + 2), settings.dark ? p.back : 0xf0f1f5, 9);
+    fill(box(x, y - 1, total, h + 2), p.well, 9);
     float tx = x + 4;
     for (int i = 0; i < 5; i++) {
         button(box(tx, y + 2, widths[i], h - 4), names[i], FLAT | (tool == (Tool)i ? ACTIVE : 0), [this, i] { setTool((Tool)i); }, tips[i]);
@@ -166,7 +161,7 @@ void Window::paintEditRow(float top) {
 
 // colour, font, size and thickness of the current tool or the selected object
 void Window::paintStyle(float x, float y) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     const float h = 32;
     Obj* o = byId(selected);
     Tool kind = tool;
@@ -254,11 +249,11 @@ void Window::paintStyle(float x, float y) {
 }
 
 void Window::swatch(Pt centre, uint32_t color, bool on, std::function<void()> action) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     D2D1_POINT_2F c{ centre.x, centre.y };
     brush->SetColor(ColorF(color));
     rt->FillEllipse(D2D1::Ellipse(c, 8, 8), brush);
-    brush->SetColor(ColorF(on ? (settings.dark ? 0xd6d6d6 : p.accent) : p.border));
+    brush->SetColor(ColorF(on ? p.on : p.border));
     rt->DrawEllipse(D2D1::Ellipse(c, 10, 10), brush, on ? 2.0f : 1.0f);
     hit(box(centre.x - 11, centre.y - 11, 22, 22), [action = std::move(action)](Pt) { action(); });
 }
@@ -266,7 +261,7 @@ void Window::swatch(Pt centre, uint32_t color, bool on, std::function<void()> ac
 // the highlighter colours, under the Highlight button while it is on
 void Window::paintMarkers(float top) {
     if (mode != Mode::Read || !marking || !markerAt) return;
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box panel = box(markerAt - 4, top + 8, 108, 34);
     fill(panel, p.bar, 10);
     stroke(panel, p.border, 10);
@@ -286,7 +281,7 @@ void Window::paintMarkers(float top) {
 void Window::paintMenu() {
     if (!menuOpen) return;
     if (mode == Mode::Merge || !doc) { menuOpen = false; return; }
-    const Palette& p = palette();
+    const Theme& p = palette();
     struct Item { std::wstring text, keys; std::function<void()> action; };
     std::vector<Item> items;
     items.push_back({ L"Print…", L"Ctrl+P", [this] { print(); } });
@@ -298,12 +293,6 @@ void Window::paintMenu() {
         if (!ok) toast(L"Could not find the file. Was it moved or deleted?", true);
     } });
     items.push_back({ L"Merge PDFs…", L"", [this] { setMode(Mode::Merge); } });
-    if (settings.dark) items.push_back({ settings.darkPages ? L"✓ Dark pages" : L"Dark pages", L"", [] {
-        settings.darkPages = !settings.darkPages;
-        saveSettings();
-        for (auto w : all) w->themeChanged();
-    } });
-    items.push_back({ settings.dark ? L"Light mode" : L"Dark mode", L"", [this] { toggleTheme(); } });
     items.push_back({ L"Close document", L"", [this] {
         if (dirty() && MessageBoxW(hwnd, L"Edits that have not been saved will be lost.\n\nClose this document without saving?",
                                    L"PDF Tools", MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return;
@@ -313,7 +302,7 @@ void Window::paintMenu() {
 
     hit({ 0, 0, W, H }, [this](Pt) { menuOpen = false; }, L"", IDC_ARROW);
     Box panel = box(W - 232, ROW - 5, 220, items.size() * 34.0f + 12);
-    fill(panel, settings.dark ? 0x161616 : p.bar, 10);
+    fill(panel, p.bar, 10);
     stroke(panel, p.border, 10);
     hit(panel, nullptr, L"", IDC_ARROW);
     float y = panel.top + 6;

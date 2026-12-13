@@ -146,7 +146,7 @@ void Window::toggleSide() {
 }
 
 void Window::paintSidebar(float top) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box all{ 0, top, 210, H };
     fill(all, p.side);
     hit(all, nullptr, L"", IDC_ARROW);
@@ -158,7 +158,7 @@ void Window::paintSidebar(float top) {
         b.top = std::max(b.top, start);
         hit(b, [action](Pt) { action(); }, tipText);
     };
-    uint32_t accent = settings.dark ? 0x8ab4f8 : p.accent;
+    uint32_t accent = p.mark;
 
     if (settings.sideTab == 0) {
         int current = currentPage();
@@ -184,12 +184,12 @@ void Window::paintSidebar(float top) {
             auto t = thumbs.find(i);
             if (t != thumbs.end() && t->second) rt->DrawBitmap(t->second, b);
             else {
-                fill(b, settings.dark && settings.darkPages ? p.page : 0xffffff);
+                fill(b, pagesToned() ? p.page : 0xffffff);
                 wantedThumbs.push_back(i);
             }
             Box ring{ b.left - 2, b.top - 2, b.right + 2, b.bottom + 2 };
             if (i == current) stroke(ring, accent, 0, 2.5f);
-            else stroke(ring, inside(ring, mouse) ? 0x999999 : p.border);
+            else stroke(ring, inside(ring, mouse) ? p.muted : p.border);
             label(std::to_wstring(i + 1), box(0, b.bottom + 3, 210, 18), p.muted, Align::Center, 12);
             row({ b.left - 8, b.top - 4, b.right + 8, b.bottom + 22 }, [this, i] { goToPage(i); });
         }
@@ -262,7 +262,7 @@ void Window::paintSidebar(float top) {
     for (int t = 0; t < 3; t++) {
         Box b = box(t * 69.6f, top, 69.6f, 34);
         bool on = settings.sideTab == t;
-        label(names[t], b, on ? (settings.dark ? 0xdddddd : p.accent) : p.text, Align::Center, 11.5f, on);
+        label(names[t], b, on ? p.text : p.muted, Align::Center, 11.5f, on);
         if (on) fill({ b.left + 4, b.bottom - 2, b.right - 4, b.bottom }, accent);
         hit(b, [this, t](Pt) { finishRename(true); settings.sideTab = t; sideScroll = 0; sidePage = -1; saveSettings(); invalidate(); });
     }
@@ -285,7 +285,7 @@ void Window::renderThumb() {
         }
         ID2D1Bitmap* bitmap = nullptr;
         if (doc->render(i, img.w, img.h, 0, 0, img)) {
-            if (settings.dark && settings.darkPages) darkenPage(img, i, img.w, img.h, 0, 0);
+            tonePage(img, i, img.w, img.h, 0, 0);
             bitmap = upload(img);
         }
         thumbs[i] = bitmap;
@@ -370,7 +370,7 @@ void Window::showHit() {
 }
 
 void Window::paintFindBar(float top) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box bar = box(W - 410, top + 8, 390, 44);
     fill(bar, p.bar, 10);
     stroke(bar, p.border, 10);
@@ -413,13 +413,13 @@ void Window::paintHighlights(int page, const Box& b) {
     auto it = std::lower_bound(found.begin(), found.end(), page, [](const FindHit& h, int n) { return h.page < n; });
     for (; it != found.end() && it->page == page; ++it) {
         bool current = it - found.begin() == foundAt;
-        paintRects(it->start, it->count, current ? 0xff7a00 : 0xffd50a, current ? 0.55f : 0.4f);
+        paintRects(it->start, it->count, current ? palette().foundAt : palette().found, current ? 0.55f : 0.4f);
     }
     if (hasTextSelection()) {
         TextPos a = selA, z = selB;
         if (before(z, a)) std::swap(a, z);
         int start, count;
-        if (selectedSpan(*doc, a, z, page, start, count)) paintRects(start, count, 0x3c6eff, 0.3f);
+        if (selectedSpan(*doc, a, z, page, start, count)) paintRects(start, count, palette().select, 0.3f);
     }
 }
 

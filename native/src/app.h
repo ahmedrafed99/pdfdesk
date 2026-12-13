@@ -1,6 +1,7 @@
 // The application window. One process, one window per document, drawn with Direct2D.
 // window.cpp: frame, input   toolbar.cpp: toolbars and menus   editor.cpp: pages and editing   reader.cpp: sidebar, find, print
 // signatures.cpp   merge.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
+// theme.cpp: colours, fonts, paper and pencil, the theme chooser
 #pragma once
 #include "pdf.h"
 #include <windowsx.h>
@@ -30,8 +31,13 @@ struct Style {
     float width;
 };
 
+enum { THEME_PAPER, THEME_PENCIL, THEME_NIGHT, THEME_BLACK, THEME_COUNT };
+constexpr int FIRST_FONT_RESOURCE = 101, LAST_FONT_RESOURCE = 102;     // see res/app.rc
+constexpr const wchar_t* UI_FONT = L"Literata";                        // of buttons and menus
+
 struct Settings {
-    bool dark = false, darkPages = true;
+    int32_t theme = THEME_PAPER;
+    bool darkPages = true;                  // whether a dark theme darkens the pages too
     bool side = false;
     int sideTab = 0;
     int winW = 1200, winH = 860;
@@ -43,8 +49,25 @@ extern Settings settings;
 void loadSettings();
 void saveSettings();
 
-struct Palette { uint32_t back, bar, border, text, muted, field, hover, accent, accentHover, onAccent, page, side; };
-const Palette& palette();
+struct Theme {
+    const wchar_t* name;
+    bool dark;
+    int grain;                              // strength of the paper texture
+    uint32_t back, bar, border, text, muted, field, hover, accent, accentHover, onAccent, page, side;
+    uint32_t ink;                           // printed text on the page
+    uint32_t on, mark, edge, well, thumb;   // indicators, reading marks, hovered outlines, sunken areas, scrollbars
+    uint32_t select, found, foundAt;        // text selection and find
+    uint32_t toast, toastInk, scrim;
+};
+const Theme& themeAt(int index);
+const Theme& palette();                     // of the chosen theme
+bool pagesInverted();
+bool pagesToned();
+bool pencilTheme();
+IDWriteFontCollection* uiCollection();
+uint32_t inkColor(uint32_t color);          // how something written or drawn looks on screen
+void toneImage(Image& img, const std::vector<RECT>& pictures, int originX, int originY, bool textured);
+Image pencilTooth();
 
 struct Hit {
     Box r;
@@ -71,7 +94,6 @@ struct Tile {
     ID2D1Bitmap* bitmap = nullptr;
     float scale = 0;
     int x = 0, y = 0, w = 0, h = 0;     // region of the page, in device pixels
-    bool dark = false;
 };
 
 struct Mark { int page; std::wstring label; };
@@ -162,7 +184,13 @@ private:
     void paintMarkers(float top);
     void paintMenu();
     void swatch(Pt centre, uint32_t color, bool on, std::function<void()> action);
-    void toggleTheme();
+    bool looksOpen = false;                 // the theme chooser
+    void paintLooks();                      // theme.cpp
+    void setLook(int theme);
+    ID2D1BitmapBrush* toothBrush = nullptr;
+    ID2D1Layer* pencilLayer = nullptr;
+    bool beginPencil(const Box& page);
+    void makeEditFont();
     void paintToast();
     void paintTip();
     void mouseDown(Pt p);
@@ -233,8 +261,7 @@ private:
     void paintObject(const Obj& o, const Box& page);
     ID2D1Bitmap* upload(const Image& img);
     ID2D1Bitmap* assetBitmap(int id);
-    uint32_t shade(uint32_t color) const;
-    void darkenPage(Image& img, int page, int pageW, int pageH, int x, int y);
+    void tonePage(Image& img, int page, int pageW, int pageH, int x, int y);
     bool onPicture(const Obj& o);
     Box objectBox(const Obj& o) const;     // page points
     int objectAt(int page, Pt p, bool drawingsOnly = false);

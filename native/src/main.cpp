@@ -6,19 +6,42 @@
 
 Settings settings;
 
-constexpr uint32_t SETTINGS_VERSION = 1;
+constexpr uint32_t SETTINGS_VERSION = 2;
+
+// before there were themes there was only light and dark
+struct SettingsV1 {
+    bool dark, darkPages;
+    bool side;
+    int sideTab;
+    int winW, winH;
+    Style text, draw, highlight;
+};
 
 void loadSettings() {
     DWORD light = 1, size = sizeof light;
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    settings.dark = !light;
+    settings.theme = light ? THEME_PAPER : THEME_BLACK;
     Bytes data;
     if (!readFile(dataDir() + L"\\settings.bin", data)) return;
     Reader r(data);
-    if (r.value<uint32_t>() != SETTINGS_VERSION || r.value<uint32_t>() != sizeof(Settings)) return;
-    Settings s = r.value<Settings>();
+    uint32_t version = r.value<uint32_t>(), size_ = r.value<uint32_t>();
+    Settings s;
+    if (version == SETTINGS_VERSION && size_ == sizeof(Settings)) s = r.value<Settings>();
+    else if (version == 1 && size_ == sizeof(SettingsV1)) {
+        SettingsV1 old = r.value<SettingsV1>();
+        s.theme = old.dark ? THEME_BLACK : THEME_PAPER;
+        s.darkPages = old.darkPages;
+        s.side = old.side;
+        s.sideTab = old.sideTab;
+        s.winW = old.winW;
+        s.winH = old.winH;
+        s.text = old.text;
+        s.draw = old.draw;
+        s.highlight = old.highlight;
+    } else return;
     if (!r.ok) return;
+    s.theme = clampTo<int32_t>(s.theme, 0, THEME_COUNT - 1);
     s.sideTab = clampTo(s.sideTab, 0, 2);
     s.winW = clampTo(s.winW, 940, 8000);
     s.winH = clampTo(s.winH, 560, 5000);

@@ -168,7 +168,7 @@ void Window::merge(bool thenEdit) {
 
 // one file in the list; "first" is the top of the first card that can be dragged
 void Window::paintMergeCard(size_t i, float left, float y, float width, float first) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     MergeItem& item = *items[i];
     Box card = box(left, y, width, 90);
     fill(card, p.bar, 12);
@@ -197,14 +197,10 @@ void Window::paintMergeCard(size_t i, float left, float y, float width, float fi
 
     float x = item.current ? left + 16 : left + 44;
     Box thumb = box(x, y + 12, 50, 66);
-    fill(thumb, settings.dark ? 0x0c0c0c : 0xeeeeee, 5);
+    fill(thumb, p.well, 5);
     if (!item.thumb && !item.preview.empty()) {
         Image img = item.preview;
-        if (settings.dark && settings.darkPages)
-            for (size_t n = 0; n < img.px.size(); n += 4) {
-                uint32_t c = shade((img.px[n + 2] << 16) | (img.px[n + 1] << 8) | img.px[n]);
-                img.px[n] = c & 255; img.px[n + 1] = (c >> 8) & 255; img.px[n + 2] = c >> 16;
-            }
+        toneImage(img, {}, 0, 0, false);
         item.thumb = upload(img);
     }
     if (item.thumb) {
@@ -251,7 +247,7 @@ void Window::paintMergeCard(size_t i, float left, float y, float width, float fi
 
 // where the added files go in the current document; returns the height used
 float Window::paintInsertChoice(float left, float y, float width, float top) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box panel = box(left, y, width, 116);
     fill(panel, p.bar, 12);
     stroke(panel, p.border, 12);
@@ -269,7 +265,7 @@ float Window::paintInsertChoice(float left, float y, float width, float top) {
         brush->SetColor(ColorF(insertWhere == i ? p.accent : p.muted));
         rt->DrawEllipse(D2D1::Ellipse(c, 7, 7), brush, 1.5f);
         if (insertWhere == i) {
-            brush->SetColor(ColorF(settings.dark ? 0xd6d6d6 : p.accent));
+            brush->SetColor(ColorF(p.on));
             rt->FillEllipse(D2D1::Ellipse(c, 4, 4), brush);
         }
         label(names[i], box(left + 116, row, 90, 26), p.text, Align::Left);
@@ -289,7 +285,7 @@ float Window::paintInsertChoice(float left, float y, float width, float top) {
 }
 
 void Window::paintMerge(float top) {
-    const Palette& p = palette();
+    const Theme& p = palette();
     float width = std::min(780.0f, W - 32), left = std::floor((W - width) / 2);
     bool into = hasCurrent() && doc;
     float y = top + 28 - mergeScroll, begin = y;

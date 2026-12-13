@@ -259,61 +259,31 @@ void Window::scrollBy(float dx, float dy) {
 }
 
 /* ================= Rendering ================= */
-// dark pages: inverted with the hue turned back and dimmed, so white paper turns near black and black ink soft grey
-static void darken(uint8_t& blue, uint8_t& green, uint8_t& red) {
-    float r = 255.0f - red, g = 255.0f - green, b = 255.0f - blue;
-    // white paper lands on the page colour of the dark palette (22), black ink on 184
-    auto out = [](float v) { return (uint8_t)(22 + clampTo(v, 0.0f, 255.0f) * 0.636f); };
-    red = out(-0.574f * r + 1.430f * g + 0.144f * b);
-    green = out(0.426f * r + 0.430f * g + 0.144f * b);
-    blue = out(0.426f * r + 1.430f * g - 0.856f * b);
-}
-
-static void darkenImage(Image& img) {
-    uint32_t last = 0xFFFFFFFF, result = 0;
-    for (size_t i = 0; i < img.px.size(); i += 4) {
-        uint32_t v = img.px[i] | (img.px[i + 1] << 8) | (img.px[i + 2] << 16);
-        if (v != last) {
-            uint8_t b = img.px[i], g = img.px[i + 1], r = img.px[i + 2];
-            darken(b, g, r);
-            result = b | (g << 8) | (r << 16);
-            last = v;
-        }
-        img.px[i] = (uint8_t)result;
-        img.px[i + 1] = (uint8_t)(result >> 8);
-        img.px[i + 2] = (uint8_t)(result >> 16);
-    }
-}
-
-static bool darkPages() { return settings.dark && settings.darkPages; }
-
-uint32_t Window::shade(uint32_t color) const {
-    if (!darkPages()) return color;
-    uint8_t r = color >> 16, g = (color >> 8) & 255, b = color & 255;
-    darken(b, g, r);
-    return (r << 16) | (g << 8) | b;
-}
-
-// darkens a rendered piece of a page, starting at (x, y) of its pageW x pageH image; pictures keep their colours
-void Window::darkenPage(Image& img, int page, int pageW, int pageH, int x, int y) {
+// turns a rendered piece of a page, starting at (x, y) of its pageW x pageH image, into this theme's page
+void Window::tonePage(Image& img, int page, int pageW, int pageH, int x, int y) {
     PageSize s = doc->size(page);
-    struct Kept { int x, y, w, h; Bytes px; };
-    std::vector<Kept> kept;
-    for (const Rect& r : doc->pictures(page)) {
-        int x0 = clampTo((int)std::lround(r.x0 * pageW / s.w) - x, 0, img.w), x1 = clampTo((int)std::lround(r.x1 * pageW / s.w) - x, 0, img.w);
-        int y0 = clampTo((int)std::lround(r.y0 * pageH / s.h) - y, 0, img.h), y1 = clampTo((int)std::lround(r.y1 * pageH / s.h) - y, 0, img.h);
-        if (x1 <= x0 || y1 <= y0) continue;
-        Kept k{ x0, y0, x1 - x0, y1 - y0, {} };
-        for (int row = y0; row < y1; row++) {
-            auto from = img.px.begin() + ((size_t)row * img.w + x0) * 4;
-            k.px.insert(k.px.end(), from, from + (size_t)k.w * 4);
-        }
-        kept.push_back(std::move(k));
+    std::vector<RECT> pictures;
+    for (const Rect& r : doc->pictures(page))
+        pictures.push_back({ std::lround(r.x0 * pageW / s.w), std::lround(r.y0 * pageH / s.h),
+                             std::lround(r.x1 * pageW / s.w), std::lround(r.y1 * pageH / s.h) });
+    toneImage(img, pictures, x, y, true);
+}
+
+// what follows is drawn as pencil on the given page: only the tooth of the paper takes the graphite
+bool Window::beginPencil(const Box& page) {
+    if (!toothBrush) {
+        Image tooth = pencilTooth();
+        Com<ID2D1Bitmap> bitmap;
+        bitmap.p = upload(tooth);
+        if (bitmap) rt->CreateBitmapBrush(bitmap, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP,
+                                          D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR), &toothBrush);
     }
-    darkenImage(img);
-    for (const Kept& k : kept)
-        for (int row = 0; row < k.h; row++)
-            std::copy_n(k.px.begin() + (size_t)row * k.w * 4, (size_t)k.w * 4, img.px.begin() + ((size_t)(k.y + row) * img.w + k.x) * 4);
+    if (!pencilLayer) rt->CreateLayer(&pencilLayer);
+    if (!toothBrush || !pencilLayer) return false;
+    // one dot of tooth for each dot of the screen, moving with the page
+    toothBrush->SetTransform(D2D1::Matrix3x2F::Scale(1 / scale, 1 / scale) * D2D1::Matrix3x2F::Translation(page.left, page.top));
+    rt->PushLayer(D2D1::LayerParameters(page, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), 1.0f, toothBrush), pencilLayer);
+    return true;
 }
 
 // added things whose middle lies on a picture sit on its light colours, so they are not darkened either
@@ -355,7 +325,7 @@ ID2D1Bitmap* Window::assetBitmap(int id) {
     // photos stay as they are; ink on a transparent ground, such as a signature, has to follow the page
     bool opaque = true;
     for (size_t i = 3; opaque && i < img.px.size(); i += 4) opaque = img.px[i] == 255;
-    if (darkPages() && !opaque) darkenImage(img);
+    if (!opaque && (pagesInverted() || pencilTheme())) toneImage(img, {}, 0, 0, false);
     return assetBitmaps[id] = upload(img);
 }
 
@@ -377,7 +347,7 @@ bool Window::tileCovers(int i, RECT& need) const {
     auto it = tiles.find(i);
     if (it == tiles.end()) return false;
     const Tile& t = it->second;
-    return t.scale == s && t.dark == darkPages() && t.x <= need.left && t.y <= need.top
+    return t.scale == s && t.x <= need.left && t.y <= need.top
         && t.x + t.w >= need.right && t.y + t.h >= need.bottom;
 }
 
@@ -400,9 +370,9 @@ void Window::renderOne() {
         Tile& t = tiles[i];
         release(t.bitmap);
         if (doc->render(i, pw, ph, x0, y0, img)) {
-            if (darkPages()) darkenPage(img, i, pw, ph, x0, y0);
-            t = { upload(img), s, x0, y0, img.w, img.h, darkPages() };
-        } else t = { nullptr, s, x0, y0, img.w, img.h, darkPages() };
+            tonePage(img, i, pw, ph, x0, y0);
+            t = { upload(img), s, x0, y0, img.w, img.h };
+        } else t = { nullptr, s, x0, y0, img.w, img.h };
         invalidate();
         return;
     }
@@ -410,7 +380,7 @@ void Window::renderOne() {
 }
 
 void Window::paintEmpty() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     Box zone = box((W - 640) / 2, 130, 640, 220);
     bool hover = inside(zone, mouse);
     fill(zone, hover ? p.hover : p.bar, 14);
@@ -424,7 +394,7 @@ void Window::paintEmpty() {
 }
 
 void Window::paintPages() {
-    const Palette& p = palette();
+    const Theme& p = palette();
     clampScroll();
     hit(view, [this](Pt at) { pagePress(at); }, L"", nullptr);
     rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -434,10 +404,10 @@ void Window::paintPages() {
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         visible.insert(i);
         Box b = pageBox(i);
-        fill({ b.left - 1, b.top - 1, b.right + 1, b.bottom + 1 }, darkPages() ? p.border : 0xd0d3da);
-        fill(b, darkPages() ? p.page : 0xffffff);
+        fill({ b.left - 1, b.top - 1, b.right + 1, b.bottom + 1 }, p.border);
+        fill(b, pagesToned() ? p.page : 0xffffff);
         auto t = tiles.find(i);
-        if (t != tiles.end() && t->second.bitmap && t->second.dark == darkPages()) {
+        if (t != tiles.end() && t->second.bitmap) {
             const Tile& tile = t->second;
             float k = zoom / tile.scale;
             rt->DrawBitmap(tile.bitmap, box(b.left + tile.x * k, b.top + tile.y * k, tile.w * k, tile.h * k), 1.0f,
@@ -445,11 +415,33 @@ void Window::paintPages() {
         }
         RECT need;
         if (!tileCovers(i, need)) missing = true;
+        // paper bends into the binding: a soft shade down the left edge
+        if (settings.theme == THEME_PAPER) {
+            D2D1_GRADIENT_STOP stops[] = { { 0, ColorF(0x6b4e1e, 0.11f) }, { 1, ColorF(0x6b4e1e, 0.0f) } };
+            Com<ID2D1GradientStopCollection> collection;
+            Com<ID2D1LinearGradientBrush> shade;
+            if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &collection))
+                && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ b.left, 0 }, { b.left + widthOf(b) * 0.07f, 0 }),
+                                                           collection, &shade)))
+                rt->FillRectangle({ b.left, b.top, b.left + widthOf(b) * 0.07f, b.bottom }, shade);
+        }
         paintHighlights(i, b);
         rt->PushAxisAlignedClip(b, D2D1_ANTIALIAS_MODE_ALIASED);
+        // in the pencil theme each run of writing shares one layer of graphite
+        bool pencil = false;
+        auto draw = [&](const Obj& o) {
+            // highlights are not pencil, and text stays crisp while it is being typed
+            bool graphite = pencilTheme() && pagesToned() && !(o.kind == Kind::Draw && o.highlight) && o.id != editing;
+            if (graphite != pencil) {
+                if (pencil) rt->PopLayer();
+                pencil = graphite && beginPencil(b);
+            }
+            paintObject(o, b);
+        };
         for (const Obj& o : objects)
-            if (o.page == i) paintObject(o, b);
-        if (!stroking.points.empty() && stroking.page == i) paintObject(stroking, b);
+            if (o.page == i) draw(o);
+        if (!stroking.points.empty() && stroking.page == i) draw(stroking);
+        if (pencil) rt->PopLayer();
         rt->PopAxisAlignedClip();
 
         // selection outline and resize handle
@@ -457,10 +449,10 @@ void Window::paintPages() {
         if (s && s->page == i) {
             Box o = objectBox(*s);
             Box r{ b.left + o.left * zoom - 2, b.top + o.top * zoom - 2, b.left + o.right * zoom + 2, b.top + o.bottom * zoom + 2 };
-            uint32_t accent = settings.dark ? 0x9a9a9a : p.accent;
+            uint32_t accent = p.dark ? 0x9a9a9a : p.on;
             stroke(r, accent, 0, 1.5f, true);
             D2D1_POINT_2F corner{ r.right - 2, r.bottom - 2 };
-            brush->SetColor(ColorF(settings.dark ? 0x000000 : 0xffffff));
+            brush->SetColor(ColorF(p.dark ? 0x000000 : 0xffffff));
             rt->FillEllipse(D2D1::Ellipse(corner, 7, 7), brush);
             brush->SetColor(ColorF(accent));
             rt->DrawEllipse(D2D1::Ellipse(corner, 7, 7), brush, 2);
@@ -479,7 +471,7 @@ void Window::paintPages() {
                     sink->AddLines(outline, 4);
                     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
                     sink->Close();
-                    brush->SetColor(ColorF(on ? 0xe5484d : 0x8a8f9c, on ? 1.0f : inside(r, mouse) ? 0.7f : 0.35f));
+                    brush->SetColor(ColorF(on ? 0xe5484d : p.muted, on ? 1.0f : inside(r, mouse) ? 0.7f : 0.35f));
                     rt->FillGeometry(shape, brush);
                 }
                 if (r.top >= view.top - 20) hit({ r.left, std::max(r.top, view.top), r.right, r.bottom },
@@ -515,7 +507,7 @@ void Window::paintObject(const Obj& o, const Box& page) {
         Com<IDWriteTextLayout> layout;
         layout.p = textLayout(o.text, o.font, o.size, o.bold);
         if (layout) {
-            brush->SetColor(ColorF(onPicture(o) ? o.color : shade(o.color)));
+            brush->SetColor(ColorF(pagesInverted() && onPicture(o) ? o.color : inkColor(o.color)));
             rt->DrawTextLayout({ o.x, o.y }, layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             if (o.id == editing) paintCaret(o, layout, page);
         }
@@ -538,10 +530,27 @@ void Window::paintObject(const Obj& o, const Box& page) {
             sink->Close();
             float k = o.id < 0 || !o.bw || !o.bh ? 1 : std::sqrt((o.w / o.bw) * (o.h / o.bh));
             // on dark pages a highlight keeps its own colour, faint enough for the text to show through
-            bool light = !darkPages() || onPicture(o);
-            if (o.highlight) brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
-            else brush->SetColor(ColorF(light ? o.color : shade(o.color)));
-            rt->DrawGeometry(path, brush, o.width * k, round);
+            bool light = !pagesInverted() || onPicture(o);
+            float width = o.width * k;
+            if (o.highlight) {
+                if (pencilTheme() && pagesToned()) brush->SetColor(ColorF(0x55554f, 0.24f));
+                else brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
+                rt->DrawGeometry(path, brush, width, round);
+            } else if (pencilTheme() && pagesToned()) {
+                // a firm line with two faint ones beside it gives the soft edge of graphite
+                brush->SetColor(ColorF(inkColor(o.color), 0.88f));
+                rt->DrawGeometry(path, brush, width * 1.35f, round);
+                brush->SetColor(ColorF(inkColor(o.color), 0.45f));
+                D2D1_MATRIX_3X2_F placed;
+                rt->GetTransform(&placed);
+                for (float side : { -0.38f, 0.38f }) {
+                    rt->SetTransform(D2D1::Matrix3x2F::Translation(side * width, -side * width * 0.6f) * *D2D1::Matrix3x2F::ReinterpretBaseType(&placed));
+                    rt->DrawGeometry(path, brush, width * 0.7f, round);
+                }
+            } else {
+                brush->SetColor(ColorF(pagesInverted() && light ? o.color : inkColor(o.color)));
+                rt->DrawGeometry(path, brush, width, round);
+            }
         }
     }
     rt->SetTransform(previous);
@@ -830,7 +839,7 @@ void Window::paintCaret(const Obj& o, IDWriteTextLayout* layout, const Box&) {
     DWRITE_HIT_TEST_METRICS m{};
     layout->HitTestTextPosition((UINT32)std::min(caret, o.text.size()), FALSE, &x, &y, &m);
     float width = 1.6f / zoom;
-    fill(box(o.x + x - width / 2, o.y + y, width, o.size * LINE), shade(0x5b50f0));
+    fill(box(o.x + x - width / 2, o.y + y, width, o.size * LINE), inkColor(0x111111));
 }
 
 void Window::editKey(WPARAM vk) {
