@@ -295,7 +295,7 @@ void Window::paintMenu() {
     items.push_back({ L"Merge PDFs…", L"", [this] { setMode(Mode::Merge); } });
     items.push_back({ L"Close document", L"", [this] {
         if (dirty() && MessageBoxW(hwnd, L"Edits that have not been saved will be lost.\n\nClose this document without saving?",
-                                   L"PDF Tools", MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return;
+                                   L"" APP_NAME, MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return;
         closeDocument();
         rememberLast(L"");             // closed on purpose: do not bring it back
     } });

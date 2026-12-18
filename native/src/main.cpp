@@ -170,8 +170,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     std::string key = utf8(lower(dataDir()));
     std::wstring suffix = wide(sha256Hex(Bytes(key.begin(), key.end())).substr(0, 12));
-    std::wstring inboxClass = L"PDFToolsNativeInbox-" + suffix;
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, (L"Local\\PDFToolsNative-" + suffix).c_str());
+    std::wstring inboxClass = L"" APP_ID "Inbox-" + suffix;
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, (L"Local\\" APP_ID "-" + suffix).c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         for (int attempt = 0; attempt < 50; attempt++, Sleep(100)) {
             HWND inbox = FindWindowExW(HWND_MESSAGE, nullptr, inboxClass.c_str(), nullptr);

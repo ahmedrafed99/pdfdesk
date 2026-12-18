@@ -19,7 +19,7 @@ Window* Window::create(bool restoreMerge) {
         wc.hInstance = instance;
         wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = L"PDFToolsNativeWindow";
+        wc.lpszClassName = L"" APP_ID "Window";
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -32,7 +32,7 @@ Window* Window::create(bool restoreMerge) {
     int height = std::min<int>(MulDiv(settings.winH, dpi, 96), work.bottom - work.top);
     int x = std::max<int>(work.left, work.left + (work.right - work.left - width) / 2 + cascade);
     int y = std::max<int>(work.top, work.top + (work.bottom - work.top - height) / 2 + cascade);
-    CreateWindowExW(0, L"PDFToolsNativeWindow", L"PDF Tools", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    CreateWindowExW(0, L"" APP_ID "Window", L"" APP_NAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                     x, y, width, height, nullptr, nullptr, instance, w);
     if (!w->hwnd) { delete w; return nullptr; }
     all.push_back(w);
@@ -809,7 +809,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         if (dirty()) {
             focus();
             if (MessageBoxW(hwnd, L"Edits that have not been saved will be lost.\n\nClose without saving your changes?",
-                            L"PDF Tools", MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return 0;
+                            L"" APP_NAME, MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) return 0;
         }
         dropSession();
         saveMergeList();

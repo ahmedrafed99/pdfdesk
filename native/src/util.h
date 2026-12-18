@@ -7,6 +7,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wincodec.h>
+#include "name.h"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -47,7 +48,7 @@ bool writeFileSafe(const std::wstring& path, const void* data, size_t size);
 bool fileExists(const std::wstring& path);
 std::vector<std::wstring> listFiles(const std::wstring& folder, const std::wstring& pattern);
 
-// %LOCALAPPDATA%\PDFToolsNative, or %PDFTOOLS_DATA% when set (used by tests)
+// the folder of settings and signatures: %LOCALAPPDATA%\APP_ID, or %APP_DATA_VAR% when set (see name.h)
 std::wstring dataDir(const std::wstring& sub = L"");
 std::string sha256Hex(const Bytes& data);
 

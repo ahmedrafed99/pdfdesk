@@ -79,7 +79,7 @@ void Window::chooseAndOpen() {
 }
 
 void Window::updateTitle() {
-    std::wstring title = doc ? (dirty() ? L"• " : L"") + docName + L" - PDF Tools" : L"PDF Tools";
+    std::wstring title = doc ? (dirty() ? L"• " : L"") + docName + L" - " APP_NAME : L"" APP_NAME;
     SetWindowTextW(hwnd, title.c_str());
 }
 

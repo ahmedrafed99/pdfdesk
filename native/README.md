@@ -1,4 +1,4 @@
-# PDF Tools Native
+# PDF Desk
 
 PDF reader, editor and merger for Windows, written in C++ with Win32, Direct2D and
 [PDFium](https://pdfium.googlesource.com/pdfium/). No browser engine and no runtime to install.
@@ -13,8 +13,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-native.ps1 -Test -Installer
 
 The first build downloads a pinned PDFium (`tools/fetch-pdfium.ps1`, checksum verified).
 The Literata font built into the exe is in `res/fonts`, trimmed from the original by `tools/make-font.py`.
-Output is in `native/build/`: `pdftools.exe` and `pdfium.dll` must stay together.
-`-Installer` needs NSIS and produces `PDF-Tools-Native-Setup.exe`.
+Output is in `native/build/`: `pdfdesk.exe` and `pdfium.dll` must stay together.
+`-Installer` needs NSIS and produces `PDF-Desk-Setup.exe`.
 
 ## Layout
 
@@ -34,5 +34,5 @@ Themes only change what is on screen: saved and printed PDFs keep their own colo
 
 Each PDF reopens where it was last read, and starting the app on its own reopens the last PDF.
 
-Settings, signatures, bookmarks, reading positions and autosaves are kept in `%LOCALAPPDATA%\PDFToolsNative`
-(or in the folder named by `PDFTOOLS_DATA`).
+Settings, signatures, bookmarks, reading positions and autosaves are kept in `%LOCALAPPDATA%\PDFDesk`
+(or in the folder named by `PDFDESK_DATA`). The app's names are in `src/name.h`.

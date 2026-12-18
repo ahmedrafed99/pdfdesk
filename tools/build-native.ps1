@@ -9,6 +9,12 @@ $native = Join-Path $root 'native'
 $build = Join-Path $native 'build'
 $obj = Join-Path $build 'obj'
 $pdfium = Join-Path $native 'third_party\pdfium'
+# the app's names, as src/name.h defines them
+$names = @{}
+Select-String -Path (Join-Path $native 'src\name.h') -Pattern '^#define (\w+) "([^"]*)"' | ForEach-Object {
+    $names[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value
+}
+$exe = "$build\$($names.APP_EXE).exe"
 
 if (-not (Test-Path (Join-Path $pdfium 'bin\pdfium.dll'))) { & (Join-Path $PSScriptRoot 'fetch-pdfium.ps1') }
 
@@ -31,7 +37,7 @@ $link = @('/LTCG', '/OPT:REF', '/OPT:ICF', '/DELAYLOAD:pdfium.dll')
 & rc.exe /nologo /fo "$obj\app.res" "$native\res\app.rc"
 if ($LASTEXITCODE) { throw 'resource compilation failed' }
 $sources = Get-ChildItem "$native\src\*.cpp" | ForEach-Object FullName
-& cl.exe @compile "/Fo$obj\\" "/Fe$build\pdftools.exe" $sources "$obj\app.res" /link @link /SUBSYSTEM:WINDOWS @libs
+& cl.exe @compile "/Fo$obj\\" "/Fe$exe" $sources "$obj\app.res" /link @link /SUBSYSTEM:WINDOWS @libs
 if ($LASTEXITCODE) { throw 'build failed' }
 Copy-Item "$pdfium\bin\pdfium.dll" $build -Force
 Copy-Item "$pdfium\LICENSE" "$build\licenses\pdfium.txt" -Force
@@ -52,7 +58,8 @@ if ($Installer) {
     $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
     if (-not $nsis) { $nsis = Get-ChildItem "$env:LOCALAPPDATA\tauri\NSIS*\makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
     if (-not $nsis) { throw 'NSIS (makensis.exe) was not found' }
-    & $nsis /V2 "$native\installer.nsi"
+    $defines = $names.GetEnumerator() | ForEach-Object { "/D$($_.Key)=$($_.Value)" }
+    & $nsis /V2 @defines "$native\installer.nsi"
     if ($LASTEXITCODE) { throw 'installer build failed' }
 }
 
