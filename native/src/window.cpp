@@ -83,6 +83,7 @@ void Window::themeChanged() {
     for (auto& t : thumbs) release(t.second);
     thumbs.clear();
     for (auto& i : items) release(i->thumb);
+    preview.drop();
     InvalidateRect(hwnd, nullptr, TRUE);
     for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
         if (e->hwnd) InvalidateRect(e->hwnd, nullptr, TRUE);
@@ -109,6 +110,7 @@ void Window::dropTarget() {
     for (auto& t : thumbs) release(t.second);
     thumbs.clear();
     for (auto& i : items) release(i->thumb);
+    preview.drop();
     for (auto& s : signatures) release(s.bitmap);
     release(signPreview);
     release(toothBrush);
@@ -239,7 +241,13 @@ LRESULT CALLBACK Window::editProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR
             if (w == VK_RETURN || w == VK_F3) { self->stepFind(GetKeyState(VK_SHIFT) < 0 ? -1 : 1); return 0; }
             if (w == VK_ESCAPE) { self->closeFind(); SetFocus(self->hwnd); return 0; }
         } else if (h == self->pageEdit.hwnd) {
-            if (w == VK_RETURN) { self->goToPage(_wtoi(self->textIn(self->pageEdit).c_str()) - 1); SetFocus(self->hwnd); return 0; }
+            if (w == VK_RETURN) {
+                int page = _wtoi(self->textIn(self->pageEdit).c_str()) - 1;
+                if (self->mode == Mode::Merge) self->goToPreviewPage(page);
+                else self->goToPage(page);
+                SetFocus(self->hwnd);
+                return 0;
+            }
             if (w == VK_ESCAPE) { SetFocus(self->hwnd); return 0; }
         } else if (h == self->passEdit.hwnd) {
             if (w == VK_RETURN) { self->answerPassword(true); return 0; }
@@ -347,12 +355,14 @@ void Window::paint() {
     if (mode != Mode::Merge && doc) {
         if (settings.side) paintSidebar(top);
         bool panel = mode == Mode::Read ? marking : W < 1300 && styleWidth() > 0;
+        paintSelectionBar();
         if (findOpen) paintFindBar(top + (panel ? 48 : 0));
         paintMarkers(top);
         paintStylePanel(top);
     }
     paintMenu();
     paintLooks();
+    if (mode == Mode::Merge) paintEnlarged();
     if (signOpen) paintSignatures();
     if (passDone) paintPassword();
     paintToast();
@@ -501,7 +511,11 @@ void Window::wheel(float delta, bool horizontal, Pt p) {
     if (passDone) return;
     menuOpen = looksOpen = false;
     if (signOpen) signScroll = std::max(0.0f, signScroll + amount);
-    else if (mode == Mode::Merge) mergeScroll = std::max(0.0f, mergeScroll + amount);
+    else if (mode == Mode::Merge) {
+        if (preview.enlarged >= 0) return;
+        float& scroll = preview.doc && p.x >= preview.pane.left ? preview.scroll : mergeScroll;
+        scroll = std::max(0.0f, scroll + amount);
+    }
     else if (doc && GetKeyState(VK_CONTROL) < 0) setZoom(zoom * std::exp(delta / WHEEL_DELTA * 0.15f), false, &p);
     else if (doc && p.x < sideWidth() && p.y > view.top) sideScroll = clampTo(sideScroll + amount, 0.0f, std::max(0.0f, sideContent - (H - view.top - 36)));
     else if (doc) {
@@ -521,6 +535,7 @@ void Window::setMode(Mode m) {
     float before = barHeight();
     bool wasViewing = mode != Mode::Merge;
     mode = m;
+    if (mode != Mode::Merge) closePreview();     // gives its memory back
     selected = 0;
     stroking = {};
     menuOpen = false;
@@ -565,7 +580,11 @@ bool Window::key(WPARAM vk) {
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
     if (ctrl && vk == 'N') { Window::create(false); return true; }
     if (ctrl && vk == 'O') { mode == Mode::Merge ? chooseMergeFiles() : chooseAndOpen(); return true; }
-    if (mode == Mode::Merge && vk == VK_ESCAPE) { setMode(Mode::Read); return true; }
+    if (mode == Mode::Merge && vk == VK_ESCAPE) {
+        if (preview.enlarged >= 0) { preview.enlarged = -1; invalidate(); }
+        else setMode(Mode::Read);
+        return true;
+    }
     // Esc closes whatever is open first, and leaves full screen when there is nothing else
     if (fullscreen && vk == VK_ESCAPE && !menuOpen && !findOpen && !editing && !selected && !marking && !hasTextSelection()) {
         toggleFullscreen();
@@ -717,6 +736,9 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         if (!drag) { mouse = { -1, -1 }; tip.clear(); tipVisible = false; invalidate(); }
         return 0;
     case WM_LBUTTONUP: mouseUp(point(l)); return 0;
+    case WM_RBUTTONUP:
+        if (!signOpen && !passDone && mode != Mode::Merge) showSelectionBarAt(point(l));
+        return 0;
     case WM_CAPTURECHANGED:
         if ((HWND)l != hwnd && drag) { auto up = drag.up; drag = {}; if (up) up(mouse); invalidate(); }
         return 0;
@@ -776,6 +798,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         else if (w == TIMER_SEARCH) searchMore();
         else if (w == TIMER_AUTOSAVE) autosave();
         else if (w == TIMER_PLACE) savePlace(markKey);
+        else if (w == TIMER_PREVIEW) { if (mode == Mode::Merge) buildPreview(); }
         invalidate();
         return 0;
     case WM_APP_RENDER: renderOne(); return 0;

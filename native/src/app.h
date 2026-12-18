@@ -1,16 +1,17 @@
 // The application window. One process, one window per document, drawn with Direct2D.
 // window.cpp: frame, input   toolbar.cpp: toolbars and menus   editor.cpp: pages and editing   reader.cpp: sidebar, find, print
-// signatures.cpp   merge.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
+// signatures.cpp   merge.cpp   merge_preview.cpp   selection_bar.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 // theme.cpp: colours, fonts, paper and pencil, the theme chooser
 #pragma once
 #include "outline.h"
 #include <windowsx.h>
 #include <functional>
+#include <optional>
 #include <set>
 
 constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
-enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE };
+enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW };
 
 enum class Mode { Read, Edit, Merge };
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
@@ -111,6 +112,24 @@ struct MergeItem {
     Image preview;
     ID2D1Bitmap* thumb = nullptr;
     bool current = false;               // the document open in this window: taken from memory, edits included
+    int tag = 0;                        // which colour marks its pages in the preview
+};
+uint32_t tagColor(int tag);             // merge_preview.cpp
+
+// the merged result as it is shown beside the list (merge_preview.cpp)
+struct MergePreview {
+    std::unique_ptr<Document> doc;
+    std::wstring built, error;          // the list it was built from
+    std::vector<int> owners;            // for each page, the item of the list it came from
+    std::map<int, ID2D1Bitmap*> pages;  // of those on screen
+    std::vector<int> wanted;
+    Box pane{};
+    float scroll = 0, width = 0;
+    int enlarged = -1, largePage = -1;
+    int current = 0;                    // the page being looked at
+    ID2D1Bitmap* large = nullptr;
+    PageSize largeSize;
+    void drop();                        // the pictures, not the document
 };
 
 class Window {
@@ -177,6 +196,7 @@ private:
     float barHeight() const;
     void paintToolbar();
     void paintMainRow();
+    void paintPageBox(float left, float right, int page, int count);    // "Page [n] / count", centred if there is room
     void paintEditRow(float top);
     void paintStyle(float x, float y);
     float styleWidth();
@@ -256,12 +276,13 @@ private:
     void paintPages();
     void paintEmpty();
     void renderOne();
+    void queueRender();
     bool tileCovers(int i, RECT& need) const;
     void dropTiles();
     void paintObject(const Obj& o, const Box& page);
     ID2D1Bitmap* upload(const Image& img);
     ID2D1Bitmap* assetBitmap(int id);
-    void tonePage(Image& img, int page, int pageW, int pageH, int x, int y);
+    void tonePage(Document& d, Image& img, int page, int pageW, int pageH, int x, int y);
     bool onPicture(const Obj& o);
     Box objectBox(const Obj& o) const;     // page points
     int objectAt(int page, Pt p, bool drawingsOnly = false);
@@ -334,6 +355,13 @@ private:
     void startTextSelection(int page, Pt at);
     bool hasTextSelection() const;
     void copyText();
+    std::wstring selectedText();
+
+    /* ----- choices beside selected text (selection_bar.cpp) ----- */
+    std::optional<Pt> barAt;              // set by a right click
+    void paintSelectionBar();
+    void showSelectionBarAt(Pt p);
+    void findSelection();
     void followLink(int page, const std::string& url);
     void print();
 
@@ -383,6 +411,20 @@ private:
     void chooseMergeFiles();
     void paintMerge(float top);
     void merge(bool thenEdit);
+    bool buildMerged(Bytes& out, std::string& password, std::wstring& error);
+    int insertAt() const;                  // the page of the current document the added files go before
+
+    /* ----- merge preview (merge_preview.cpp) ----- */
+    MergePreview preview;
+    std::wstring previewKey() const;
+    void buildPreview();
+    void closePreview();
+    void paintPreview(const Box& pane);
+    void paintPreviewPage(int i, const Box& b);
+    void paintEnlarged();
+    float previewOffset(int page) const;   // how far down the preview the page starts
+    void goToPreviewPage(int page);
+    void renderPreview();
     void saveMergeList();
     void restoreMergeList();
     void clearMerge();

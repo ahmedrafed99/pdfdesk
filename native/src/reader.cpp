@@ -298,7 +298,7 @@ void Window::renderThumb() {
         }
         ID2D1Bitmap* bitmap = nullptr;
         if (doc->render(i, img.w, img.h, 0, 0, img)) {
-            tonePage(img, i, img.w, img.h, 0, 0);
+            tonePage(*doc, img, i, img.w, img.h, 0, 0);
             bitmap = upload(img);
         }
         thumbs[i] = bitmap;
@@ -438,6 +438,7 @@ void Window::paintHighlights(int page, const Box& b) {
 
 void Window::startTextSelection(int page, Pt at) {
     selA = selB = { page, doc->charAt(page, at.x, at.y, 3) };
+    barAt.reset();
     Pt from = mouse;
     auto moved = std::make_shared<bool>(false);
     drag.move = [this, from, moved](Pt p) {
@@ -537,8 +538,8 @@ void Window::readPress(int page, Pt at) {
     };
 }
 
-void Window::copyText() {
-    if (!doc || !hasTextSelection()) return;
+std::wstring Window::selectedText() {
+    if (!doc || !hasTextSelection()) return {};
     TextPos a = selA, b = selB;
     if (before(b, a)) std::swap(a, b);
     std::wstring all;
@@ -548,6 +549,11 @@ void Window::copyText() {
         if (!all.empty()) all += L"\r\n";
         all += doc->textOf(i, start, count);
     }
+    return all;
+}
+
+void Window::copyText() {
+    std::wstring all = selectedText();
     if (all.empty() || !OpenClipboard(hwnd)) return;
     EmptyClipboard();
     if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (all.size() + 1) * sizeof(wchar_t))) {

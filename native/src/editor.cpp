@@ -260,10 +260,10 @@ void Window::scrollBy(float dx, float dy) {
 
 /* ================= Rendering ================= */
 // turns a rendered piece of a page, starting at (x, y) of its pageW x pageH image, into this theme's page
-void Window::tonePage(Image& img, int page, int pageW, int pageH, int x, int y) {
-    PageSize s = doc->size(page);
+void Window::tonePage(Document& d, Image& img, int page, int pageW, int pageH, int x, int y) {
+    PageSize s = d.size(page);
     std::vector<RECT> pictures;
-    for (const Rect& r : doc->pictures(page))
+    for (const Rect& r : d.pictures(page))
         pictures.push_back({ std::lround(r.x0 * pageW / s.w), std::lround(r.y0 * pageH / s.h),
                              std::lround(r.x1 * pageW / s.w), std::lround(r.y1 * pageH / s.h) });
     toneImage(img, pictures, x, y, true);
@@ -354,7 +354,9 @@ bool Window::tileCovers(int i, RECT& need) const {
 // one piece per message, so scrolling and typing stay responsive
 void Window::renderOne() {
     renderQueued = false;
-    if (!doc || !rt || mode == Mode::Merge) return;
+    if (!rt) return;
+    if (mode == Mode::Merge) return renderPreview();
+    if (!doc) return;
     int i = firstPageBelow(doc->count(), [this](int n) { return pageTop(n) + doc->size(n).h * zoom; }, view.top);
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         RECT need;
@@ -370,13 +372,19 @@ void Window::renderOne() {
         Tile& t = tiles[i];
         release(t.bitmap);
         if (doc->render(i, pw, ph, x0, y0, img)) {
-            tonePage(img, i, pw, ph, x0, y0);
+            tonePage(*doc, img, i, pw, ph, x0, y0);
             t = { upload(img), s, x0, y0, img.w, img.h };
         } else t = { nullptr, s, x0, y0, img.w, img.h };
         invalidate();
         return;
     }
     renderThumb();
+}
+
+void Window::queueRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    PostMessageW(hwnd, WM_APP_RENDER, 0, 0);
 }
 
 void Window::paintEmpty() {

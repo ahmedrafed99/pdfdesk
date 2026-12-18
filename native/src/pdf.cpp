@@ -483,3 +483,14 @@ bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& 
     if (merged) FPDF_CloseDocument(merged);
     return ok;
 }
+
+std::vector<int> pageOwners(const std::vector<int>& pages, int at) {
+    std::vector<int> owners;
+    for (int file = at < 0 ? 0 : 1; file < (int)pages.size(); file++) owners.insert(owners.end(), pages[file], file);
+    if (at >= 0 && !pages.empty()) {
+        int before = std::min(at, pages[0]);
+        owners.insert(owners.begin(), before, 0);
+        owners.insert(owners.end(), pages[0] - before, 0);
+    }
+    return owners;
+}

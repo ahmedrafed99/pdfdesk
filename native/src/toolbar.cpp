@@ -78,6 +78,7 @@ void Window::paintMainRow() {
     };
     if (!has) {
         addRight(L"Aa", looksOpen ? ACTIVE : 0, [this] { looksOpen = true; }, L"Theme");
+        if (mode == Mode::Merge && preview.doc) paintPageBox(x + 130, r, preview.current, preview.doc->count());   // past the title
         return;
     }
 
@@ -106,17 +107,23 @@ void Window::paintMainRow() {
     addRight(std::to_wstring((int)std::lround(zoom * 100)) + L"%", FLAT, [this] { setZoom(0, true); }, L"Fit to width", 54);
     addRight(L"−", FLAT, [this] { setZoom(zoom / 1.2f); }, L"Zoom out", 30);
 
-    // the page number sits in the middle when there is room for it
-    std::wstring count = L"/ " + std::to_wstring(doc->count());
+    paintPageBox(x, r, page, doc->count());
+}
+
+void Window::paintPageBox(float left, float right, int page, int total) {
+    const Theme& p = palette();
+    const float y = 10, h = 32;
+    std::wstring count = L"/ " + std::to_wstring(total);
     float cw = measure(count, 12) + 4, pw = 40 + 54 + cw;
-    float at = clampTo((W - pw) / 2, x, std::max(x, r - pw - 6));
+    float at = clampTo((W - pw) / 2, left, std::max(left, right - pw - 6));
     label(L"Page", box(at, y, 34, h), p.muted, Align::Right, 12);
     makeEdit(pageEdit, ES_CENTER | ES_NUMBER);
     if (GetFocus() != pageEdit.hwnd) {
         std::wstring shown = std::to_wstring(page + 1);
         if (textIn(pageEdit) != shown) SetWindowTextW(pageEdit.hwnd, shown.c_str());
     }
-    if (!signOpen && !passDone) place(pageEdit, box(at + 40, y + 4, 48, h - 8));
+    // the edit control is a real window, so it is hidden while something covers the whole view
+    if (!signOpen && !passDone && preview.enlarged < 0) place(pageEdit, box(at + 40, y + 4, 48, h - 8));
     label(count, box(at + 94, y, cw, h), p.muted, Align::Left, 12);
 }
 

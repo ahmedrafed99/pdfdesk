@@ -46,6 +46,11 @@ int wmain() {
     check("inner levels are remembered", tree.rows() == std::vector<int>({ 0, 1, 2, 3, 4 }));
     tree.reset({ entry(0), entry(1), entry(2), entry(1) });
     check("a lone top entry starts open", tree.rows() == std::vector<int>({ 0, 1, 3 }));
+    check("pages of files that follow each other", pageOwners({ 2, 1 }, -1) == std::vector<int>({ 0, 0, 1 }));
+    check("pages inserted into a document", pageOwners({ 3, 1, 1 }, 1) == std::vector<int>({ 0, 1, 2, 0, 0 }));
+    Bytes alone;
+    std::wstring why;
+    check("one file can be previewed", mergePdfs({ { &plain, "", 0 } }, alone, why));
     int target = -1;
     std::string url;
     check("web link", d->linkAt(0, 100, 142, target, url) && url == "https://example.com/");

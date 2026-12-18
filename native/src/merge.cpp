@@ -40,6 +40,7 @@ void Window::appendItem(const std::wstring& path, Document& d, int rotation) {
     item->size = d.bytes().size();
     item->pages = d.count();
     item->rotation = rotation;
+    while (std::any_of(items.begin(), items.end(), [&](auto& i) { return i->tag == item->tag; })) item->tag++;
     PageSize s = d.size(0);
     float k = std::min(50 / s.w, 66 / s.h) * 1.5f;
     item->preview.w = std::max(1, (int)(s.w * k));
@@ -118,29 +119,38 @@ void Window::clearMerge() {
     invalidate();
 }
 
-void Window::merge(bool thenEdit) {
-    if (items.size() < 2) return;
-    HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+int Window::insertAt() const {
+    return insertWhere == 1 ? 0 : insertWhere == 2 ? clampTo(afterPage, 1, doc->count()) : doc->count();
+}
+
+// the result of the list as it stands, for saving and for the preview
+bool Window::buildMerged(Bytes& out, std::string& password, std::wstring& error) {
     std::vector<Bytes> files(items.size());
     std::vector<MergeInput> inputs;
-    std::wstring error;
     bool into = hasCurrent() && doc;
     for (size_t i = into ? 1 : 0; i < items.size() && error.empty(); i++) {
         if (!readFile(items[i]->path, files[i])) error = items[i]->name + L" can no longer be read";
         inputs.push_back({ &files[i], items[i]->password, items[i]->rotation });
     }
-    Bytes out;
-    std::string password;               // a protected current document stays protected
+    password.clear();                   // a protected current document stays protected
     bool ok = error.empty();
     if (ok && into) {
         // the open document as it looks now, with its unsaved edits
         ok = objects.empty() || buildPdf(*doc, objects, assets, files[0], error);
         const Bytes& base = objects.empty() ? doc->bytes() : files[0];
         password = doc->password();
-        int at = insertWhere == 1 ? 0 : insertWhere == 2 ? clampTo(afterPage, 1, doc->count()) : doc->count();
-        ok = ok && insertPdfs({ &base, password, 0 }, inputs, at, out, error);
+        ok = ok && insertPdfs({ &base, password, 0 }, inputs, insertAt(), out, error);
     } else if (ok) ok = mergePdfs(inputs, out, error);
-    files.clear();
+    return ok;
+}
+
+void Window::merge(bool thenEdit) {
+    if (items.size() < 2) return;
+    HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    Bytes out;
+    std::string password;
+    std::wstring error;
+    bool into = hasCurrent() && doc, ok = buildMerged(out, password, error);
     SetCursor(previous);
     auto report = [this](int state, const std::wstring& text) { mergeState = state; mergeStatus = text; invalidate(); };
     if (!ok) return report(2, L"Error: " + error);
@@ -172,6 +182,7 @@ void Window::paintMergeCard(size_t i, float left, float y, float width, float fi
     MergeItem& item = *items[i];
     Box card = box(left, y, width, 90);
     fill(card, p.bar, 12);
+    fill(box(left + 2, y + 18, 4, 54), tagColor(item.tag), 2);
     stroke(card, dragging == (int)i ? p.accent : p.border, 12, dragging == (int)i ? 2.0f : 1.0f);
     if (!item.current) {
         Box handle = box(left + 8, y + 25, 28, 40);
@@ -286,7 +297,10 @@ float Window::paintInsertChoice(float left, float y, float width, float top) {
 
 void Window::paintMerge(float top) {
     const Theme& p = palette();
-    float width = std::min(780.0f, W - 32), left = std::floor((W - width) / 2);
+    // the list sits in the middle until there is something to preview, then makes room for it
+    bool previewing = !items.empty();
+    float width = previewing ? std::floor(std::min(480.0f, W * 0.46f)) : std::min(780.0f, W - 32);
+    float left = previewing ? 16 : std::floor((W - width) / 2);
     bool into = hasCurrent() && doc;
     float y = top + 28 - mergeScroll, begin = y;
     rt->PushAxisAlignedClip({ 0, top, W, H }, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -333,11 +347,15 @@ void Window::paintMerge(float top) {
         button(box(left, y, 150, 40), L"Merge & Save", PRIMARY | few, [this] { merge(false); });
         button(box(left + 160, y, 130, 40), L"Merge & Edit", few, [this] { merge(true); });
         button(box(left + 300, y, 100, 40), L"Clear all", 0, [this] { clearMerge(); });
-        label(mergeStatus, box(left + 410, y, width - 410, 40), mergeState == 1 ? 0x16a34a : mergeState == 2 ? 0xdc2626 : p.muted, Align::Right, 12);
-        y += 62;
+        y += 46;
+        label(mergeStatus, box(left, y, width, 22), mergeState == 1 ? 0x16a34a : mergeState == 2 ? 0xdc2626 : p.muted, Align::Left, 12);
+        y += 30;
     }
     float content = 28 + y - begin;
-    scrollbar({ W - 13, top, W, H }, content, H - top, mergeScroll);
+    float edge = previewing ? left + width + 16 : W;
+    scrollbar({ edge - 13, top, edge, H }, content, H - top, mergeScroll);
     mergeScroll = clampTo(mergeScroll, 0.0f, std::max(0.0f, content - (H - top)));
     rt->PopAxisAlignedClip();
+    if (previewing) paintPreview({ left + width + 20, top + 16, W - 16, H - 16 });
+    else if (preview.doc) closePreview();
 }
