@@ -50,6 +50,8 @@ std::vector<std::wstring> listFiles(const std::wstring& folder, const std::wstri
 
 // the folder of settings and signatures: %LOCALAPPDATA%\APP_ID, or %APP_DATA_VAR% when set (see name.h)
 std::wstring dataDir(const std::wstring& sub = L"");
+// moves the folder of an old name to the new one and returns the one to use: still the old one if it cannot be moved
+std::wstring takeOverFolder(const std::wstring& before, const std::wstring& now);
 std::string sha256Hex(const Bytes& data);
 
 // 32-bit BGRA, straight (not premultiplied) alpha

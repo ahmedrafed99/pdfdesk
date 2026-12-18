@@ -155,6 +155,18 @@ int wmain() {
     check("and no temporary files", listFiles(L"native\\build", L"safe-write.tmp-test.*.tmp").empty());
     DeleteFileW(file.c_str());
 
+    // the data folder of the app's old name
+    std::wstring before = L"native\\build\\old-name.tmp-test", now = L"native\\build\\new-name.tmp-test";
+    CreateDirectoryW(before.c_str(), nullptr);
+    writeFileSafe(before + L"\\kept.txt", "mine", 4);
+    check("the old data folder is taken over", takeOverFolder(before, now) == now && readFile(now + L"\\kept.txt", back) && back.size() == 4
+        && GetFileAttributesW(before.c_str()) == INVALID_FILE_ATTRIBUTES);
+    CreateDirectoryW(before.c_str(), nullptr);
+    check("an existing new folder is left as it is", takeOverFolder(before, now) == now && fileExists(now + L"\\kept.txt"));
+    DeleteFileW((now + L"\\kept.txt").c_str());
+    RemoveDirectoryW(now.c_str());
+    RemoveDirectoryW(before.c_str());
+
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

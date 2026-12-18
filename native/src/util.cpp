@@ -125,6 +125,13 @@ std::vector<std::wstring> listFiles(const std::wstring& folder, const std::wstri
     return out;
 }
 
+std::wstring takeOverFolder(const std::wstring& before, const std::wstring& now) {
+    // not fileExists: that one says no to folders
+    auto there = [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    if (!there(now) && there(before) && !MoveFileW(before.c_str(), now.c_str())) return before;
+    return now;
+}
+
 std::wstring dataDir(const std::wstring& sub) {
     static std::wstring root = [] {
         wchar_t env[1024];
@@ -135,9 +142,7 @@ std::wstring dataDir(const std::wstring& sub) {
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base))) r = base;
         CoTaskMemFree(base);
         std::wstring now = r + L"\\" APP_ID, before = r + L"\\" OLD_APP_ID;
-        // take over what was kept under the old name; while that is still in use, carry on there
-        if (!fileExists(now) && fileExists(before) && !MoveFileW(before.c_str(), now.c_str())) return before;
-        return now;
+        return takeOverFolder(before, now);
     }();
     CreateDirectoryW(root.c_str(), nullptr);
     if (sub.empty()) return root;
