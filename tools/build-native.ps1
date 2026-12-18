@@ -41,7 +41,7 @@ Copy-Item "$native\res\fonts\Literata-OFL.txt" "$build\licenses" -Force
 if ($Test) {
     $testObj = Join-Path $obj 'test'
     New-Item -ItemType Directory -Force $testObj | Out-Null
-    $core = 'util', 'model', 'pdf' | ForEach-Object { "$native\src\$_.cpp" }
+    $core = 'util', 'model', 'pdf', 'outline' | ForEach-Object { "$native\src\$_.cpp" }
     & cl.exe @compile "/Fo$testObj\\" "/Fe$build\core_test.exe" "$native\tests\core_test.cpp" $core /link /LTCG /SUBSYSTEM:CONSOLE @libs
     if ($LASTEXITCODE) { throw 'test build failed' }
     & "$build\core_test.exe"

@@ -6,7 +6,7 @@
 #include <cmath>
 
 void Window::readerOpened() {
-    contents = doc->outline();
+    contents.reset(doc->outline());
     markKey = wide(sha256Hex(doc->bytes()));
     loadMarks();
     sideScroll = 0;
@@ -19,7 +19,7 @@ void Window::readerOpened() {
 void Window::readerClosed() {
     KillTimer(hwnd, TIMER_PLACE);
     marks.clear();
-    contents.clear();
+    contents.reset({});
     markKey.clear();
     renaming = -1;
     for (auto& t : thumbs) release(t.second);
@@ -145,6 +145,15 @@ void Window::toggleSide() {
     invalidate();
 }
 
+// an entry that leads nowhere is only a heading, so clicking it folds or unfolds it
+void Window::openEntry(int i) {
+    if (i >= (int)contents.items().size()) return;
+    OutlineItem item = contents.items()[i];
+    if (item.page >= 0) goToPage(item.page);
+    else if (!item.url.empty()) followLink(-1, item.url);
+    else { contents.toggle(i); invalidate(); }
+}
+
 void Window::paintSidebar(float top) {
     const Theme& p = palette();
     Box all{ 0, top, 210, H };
@@ -194,21 +203,25 @@ void Window::paintSidebar(float top) {
             row({ b.left - 8, b.top - 4, b.right + 8, b.bottom + 22 }, [this, i] { goToPage(i); });
         }
     } else if (settings.sideTab == 1) {
-        sideContent = contents.size() * 28.0f + 16;
+        const auto& items = contents.items();
+        sideContent = contents.rows().size() * 28.0f + 16;
         sideScroll = clampTo(sideScroll, 0.0f, std::max(0.0f, sideContent - avail));
-        if (contents.empty()) label(L"This PDF has no table of contents.", box(10, start + 8, 192, 24), p.muted, Align::Left, 11);
-        for (size_t i = 0; i < contents.size(); i++) {
-            Box b = box(6, start + 8 + i * 28.0f - sideScroll, 196, 26);
+        if (items.empty()) label(L"This PDF has no table of contents.", box(10, start + 8, 192, 24), p.muted, Align::Left, 11);
+        float arrow = contents.folds() ? 16.0f : 0.0f, y = start + 8 - sideScroll;
+        for (int i : contents.rows()) {
+            Box b = box(6, y, 196, 26);
+            y += 28;
             if (!shown(b)) continue;
             if (inside(b, mouse)) fill(b, p.hover, 5);
-            const OutlineItem& item = contents[i];
-            label(item.title, { b.left + 8 + item.depth * 13.0f, b.top, b.right - 4, b.bottom }, p.text, Align::Left, 12);
-            row(b, [this, i] {
-                if (i >= contents.size()) return;
-                OutlineItem item = contents[i];
-                if (item.page >= 0) goToPage(item.page);
-                else if (!item.url.empty()) followLink(-1, item.url);
-            }, item.title);
+            const OutlineItem& item = items[i];
+            float x = b.left + 4 + item.depth * 13.0f;
+            label(item.title, { x + arrow + 2, b.top, b.right - 4, b.bottom }, p.text, Align::Left, 12);
+            row(b, [this, i] { openEntry(i); }, item.title);
+            if (!contents.hasChildren(i)) continue;
+            Box fold{ x, b.top, x + arrow, b.bottom };
+            label(contents.isOpen(i) ? L"▾" : L"▸", fold, inside(fold, mouse) ? p.text : p.muted, Align::Center, 12);
+            row({ b.left, b.top, fold.right, b.bottom }, [this, i] { contents.toggle(i); invalidate(); },
+                contents.isOpen(i) ? L"Collapse" : L"Expand");
         }
     } else {
         sideContent = 50 + marks.size() * 32.0f;

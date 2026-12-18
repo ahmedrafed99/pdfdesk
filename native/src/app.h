@@ -3,7 +3,7 @@
 // signatures.cpp   merge.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 // theme.cpp: colours, fonts, paper and pencil, the theme chooser
 #pragma once
-#include "pdf.h"
+#include "outline.h"
 #include <windowsx.h>
 #include <functional>
 #include <set>
@@ -297,7 +297,7 @@ private:
     void save();
 
     /* ----- reading (reader.cpp) ----- */
-    std::vector<OutlineItem> contents;
+    OutlineTree contents;
     std::vector<Mark> marks;
     std::wstring markKey;
     int renaming = -1;
@@ -316,6 +316,7 @@ private:
     float sideWidth() const { return doc && settings.side ? 210.0f : 0.0f; }
     void toggleSide();
     void paintSidebar(float top);
+    void openEntry(int i);                 // of the contents
     void renderThumb();
     void toggleMark(int page);
     bool marked(int page) const;

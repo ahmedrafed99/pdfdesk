@@ -1,5 +1,5 @@
 // Headless tests of the PDF core. Built and run by: tools/build-native.ps1 -Test (from the repo root).
-#include "pdf.h"
+#include "outline.h"
 #include <cstdio>
 
 static int failures = 0;
@@ -34,6 +34,18 @@ int wmain() {
     check("find", d && d->find(2, L"ZEBRA").size() == 1 && d->find(0, L"zebra").empty());
     auto outline = d->outline();
     check("contents", outline.size() == 1 && outline[0].title == L"Second page" && outline[0].page == 1);
+    OutlineTree tree;
+    auto entry = [](int depth) { OutlineItem item; item.depth = depth; return item; };
+    tree.reset({ entry(0), entry(0), entry(1), entry(2), entry(0) });
+    check("contents start folded", tree.rows() == std::vector<int>({ 0, 1, 4 }));
+    tree.toggle(1);
+    check("unfolding shows one level", tree.rows() == std::vector<int>({ 0, 1, 2, 4 }));
+    tree.toggle(2);
+    tree.toggle(1);
+    tree.toggle(1);
+    check("inner levels are remembered", tree.rows() == std::vector<int>({ 0, 1, 2, 3, 4 }));
+    tree.reset({ entry(0), entry(1), entry(2), entry(1) });
+    check("a lone top entry starts open", tree.rows() == std::vector<int>({ 0, 1, 3 }));
     int target = -1;
     std::string url;
     check("web link", d->linkAt(0, 100, 142, target, url) && url == "https://example.com/");
