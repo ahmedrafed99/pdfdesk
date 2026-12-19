@@ -56,6 +56,9 @@ public:
     const std::vector<Rect>& pictures(int i);
 
     int charAt(int i, float vx, float vy, float tolerance);
+    // first and last character of the word or line holding character "at"; first is -1 on blank space
+    std::pair<int, int> wordAt(int i, int at);
+    std::pair<int, int> lineAt(int i, int at);
     std::vector<Rect> textRects(int i, int start, int count);
     std::wstring textOf(int i, int start, int count);
     std::vector<std::pair<int, int>> find(int i, const std::wstring& query);

@@ -456,7 +456,18 @@ void Window::loadWithPassword(std::shared_ptr<Bytes> bytes, const std::wstring& 
 }
 
 /* ================= Input ================= */
+void Window::countClick(Pt p) {
+    DWORD now = (DWORD)GetMessageTime();
+    bool again = clicks && now - clickTime <= GetDoubleClickTime()
+        && std::abs(p.x - clickAt.x) * scale <= GetSystemMetrics(SM_CXDOUBLECLK)
+        && std::abs(p.y - clickAt.y) * scale <= GetSystemMetrics(SM_CYDOUBLECLK);
+    clicks = again ? std::min(clicks + 1, 3) : 1;
+    clickTime = now;
+    clickAt = p;
+}
+
 void Window::mouseDown(Pt p) {
+    countClick(p);
     mouse = p;
     tipVisible = false;
     KillTimer(hwnd, TIMER_TIP);
@@ -607,6 +618,12 @@ bool Window::key(WPARAM vk) {
         else if (vk == 'Y') undo(true);
         else if (vk == 'D' && edits) duplicate();
         else if (vk == 'C') copyText();
+        else if (vk == 'A') {
+            // the drawing tools keep no text selection
+            if (edits) setTool(Tool::Select);
+            select(0);
+            selectAll();
+        }
         else if (vk == 'V' && edits) pasteImage();
         else if (vk == VK_OEM_PLUS || vk == VK_ADD) setZoom(zoom * 1.2f);
         else if (vk == VK_OEM_MINUS || vk == VK_SUBTRACT) setZoom(zoom / 1.2f);

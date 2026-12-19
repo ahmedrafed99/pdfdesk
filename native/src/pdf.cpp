@@ -190,6 +190,51 @@ int Document::charAt(int i, float vx, float vy, float tolerance) {
     return at < 0 ? -1 : at;
 }
 
+static bool wordChar(unsigned c) {
+    wchar_t w = (wchar_t)c;
+    WORD kind = 0, marks = 0;
+    if (c > 0xFFFF) return false;
+    GetStringTypeW(CT_CTYPE1, &w, 1, &kind);
+    GetStringTypeW(CT_CTYPE3, &w, 1, &marks);          // accents and vowel signs stay with their letter
+    return c == L'_' || (kind & (C1_ALPHA | C1_DIGIT)) || (marks & (C3_NONSPACING | C3_DIACRITIC | C3_VOWELMARK) && !(kind & C1_PUNCT));
+}
+static bool lineEnd(unsigned c) { return c == L'\r' || c == L'\n'; }
+static bool blank(unsigned c) { return c == 0 || c == L' ' || c == L'\t' || c == 0xA0 || lineEnd(c); }
+
+std::pair<int, int> Document::wordAt(int i, int at) {
+    Page* p = page(i);
+    if (!p || !p->text) return { -1, -1 };
+    int n = FPDFText_CountChars(p->text);
+    auto code = [&](int k) { return k < 0 || k >= n ? 0u : FPDFText_GetUnicode(p->text, k); };
+    if (at < 0 || at >= n || blank(code(at))) return { -1, -1 };
+    // an apostrophe between letters, or a point or comma between digits, does not end the word
+    auto inWord = [&](int k) {
+        unsigned c = code(k), a = code(k - 1), b = code(k + 1);
+        if (wordChar(c)) return true;
+        if (c == L'\'' || c == 0x2019) return wordChar(a) && wordChar(b);
+        return (c == L'.' || c == L',') && iswdigit((wint_t)a) && iswdigit((wint_t)b);
+    };
+    int first = at, last = at;
+    if (!inWord(at)) return { first, last };            // punctuation is taken by itself
+    while (inWord(first - 1)) first--;
+    while (inWord(last + 1)) last++;
+    return { first, last };
+}
+
+std::pair<int, int> Document::lineAt(int i, int at) {
+    Page* p = page(i);
+    if (!p || !p->text) return { -1, -1 };
+    int n = FPDFText_CountChars(p->text);
+    if (at < 0 || at >= n || lineEnd(FPDFText_GetUnicode(p->text, at))) return { -1, -1 };
+    // PDFium puts a line break after each line, except where a hyphenated word runs on
+    auto breaks = [&](int k) { return lineEnd(FPDFText_GetUnicode(p->text, k)); };
+    auto hyphen = [&](int k) { return FPDFText_IsHyphen(p->text, k) == 1; };
+    int first = at, last = at;
+    while (first > 0 && !breaks(first - 1) && !hyphen(first - 1)) first--;
+    while (last + 1 < n && !hyphen(last) && !breaks(last + 1)) last++;
+    return { first, last };
+}
+
 std::vector<Rect> Document::textRects(int i, int start, int n) {
     std::vector<Rect> out;
     Page* p = page(i);

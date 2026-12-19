@@ -353,7 +353,15 @@ private:
     void paintFindBar(float top);
     void paintHighlights(int page, const Box& b);
     void startTextSelection(int page, Pt at);
+    // the characters a press takes: one, or the whole word or line after a second or third click
+    std::pair<int, int> clickedSpan(int page, int at);
+    std::vector<int> wordMarked;          // highlights made by a double click, which a third click replaces
+    int clicks = 0;                        // presses in quick succession at one spot: 1, 2 or 3
+    DWORD clickTime = 0;
+    Pt clickAt{};
+    void countClick(Pt p);
     bool hasTextSelection() const;
+    void selectAll();                      // the text of every page
     void copyText();
     std::wstring selectedText();
 

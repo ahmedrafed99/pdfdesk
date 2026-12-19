@@ -405,7 +405,7 @@ void Window::paintFindBar(float top) {
 static bool before(const TextPos& a, const TextPos& b) { return a.page < b.page || (a.page == b.page && a.at < b.at); }
 
 bool Window::hasTextSelection() const {
-    return selA.page >= 0 && selB.page >= 0 && selA.at >= 0 && selB.at >= 0 && (before(selA, selB) || before(selB, selA));
+    return selA.page >= 0 && selB.page >= 0 && selA.at >= 0 && selB.at >= 0;     // both ends are included
 }
 
 static bool selectedSpan(Document& doc, const TextPos& a, const TextPos& b, int page, int& start, int& count) {
@@ -436,12 +436,36 @@ void Window::paintHighlights(int page, const Box& b) {
     }
 }
 
+void Window::selectAll() {
+    if (!doc) return;
+    // the ends must sit on pages that have text: covers and scans have none
+    int first = 0, last = doc->count() - 1;
+    while (first <= last && !hasText(first)) first++;
+    while (last > first && !hasText(last)) last--;
+    if (first > last) return toast(L"There is no text to select");
+    selA = { first, 0 };
+    selB = { last, FPDFText_CountChars(doc->page(last)->text) - 1 };
+    barAt.reset();
+}
+
+std::pair<int, int> Window::clickedSpan(int page, int at) {
+    if (at < 0) return { -1, -1 };
+    if (clicks == 2) return doc->wordAt(page, at);
+    if (clicks == 3) return doc->lineAt(page, at);
+    return { at, at };
+}
+
 void Window::startTextSelection(int page, Pt at) {
-    selA = selB = { page, doc->charAt(page, at.x, at.y, 3) };
+    auto [first, last] = clickedSpan(page, doc->charAt(page, at.x, at.y, 3));
+    // a single click selects nothing until the pointer moves
+    selA = selB = {};
+    if (clicks > 1 && first >= 0) { selA = { page, first }; selB = { page, last }; }
     barAt.reset();
     Pt from = mouse;
     auto moved = std::make_shared<bool>(false);
-    drag.move = [this, from, moved](Pt p) {
+    // what was pressed on: dragging keeps it selected and grows by the same unit
+    auto start = std::make_shared<std::pair<TextPos, TextPos>>(TextPos{ page, first }, TextPos{ page, last });
+    drag.move = [this, from, moved, start](Pt p) {
         if (!doc) return;
         if (!*moved && std::hypot(p.x - from.x, p.y - from.y) < 4) return;
         *moved = true;
@@ -450,19 +474,22 @@ void Window::startTextSelection(int page, Pt at) {
         int over = pageAt(p);
         if (over < 0) return;
         Pt q = toPage(over, p);
-        int index = doc->charAt(over, q.x, q.y, 14);
-        if (index < 0) return;
-        selB = { over, index };
-        if (selA.at < 0) selA = selB;
+        auto [lo, hi] = clickedSpan(over, doc->charAt(over, q.x, q.y, 14));
+        if (lo < 0) return;
+        auto& [a, b] = *start;
+        if (a.at < 0) { a = { over, lo }; b = { over, hi }; }        // pressed beside the text
+        bool back = before({ over, lo }, a);
+        selA = back ? b : a;
+        selB = back ? TextPos{ over, lo } : TextPos{ over, hi };
     };
     drag.up = [this, page, at, moved](Pt) {
-        if (*moved || !doc) return;
-        selA = selB = {};
+        if (*moved || !doc || clicks > 1) return;
         int target;
         std::string url;
         if (!doc->linkAt(page, at.x, at.y, target, url)) return;
-        if (target >= 0) goToPage(target);
-        else followLink(page, url);
+        if (target < 0) return followLink(page, url);
+        clicks = 0;                    // the pages are about to move: the next press starts afresh
+        goToPage(target);
     };
 }
 
@@ -528,7 +555,15 @@ void Window::readPress(int page, Pt at) {
     auto follow = drag.up;
     drag.up = [this, follow, page, at](Pt p) {
         if (!doc) return;
-        if (hasTextSelection()) return highlightSelection();
+        if (hasTextSelection()) {
+            // the third click's line takes the place of the second click's word
+            if (clicks == 3) for (int id : wordMarked) removeObject(id);
+            size_t had = objects.size();
+            highlightSelection();
+            wordMarked.clear();
+            if (clicks == 2) for (size_t i = had; i < objects.size(); i++) wordMarked.push_back(objects[i].id);
+            return;
+        }
         int id = objectAt(page, at, true);
         Obj* o = byId(id);
         if (!o || !o->highlight) return follow(p);

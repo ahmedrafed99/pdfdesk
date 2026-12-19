@@ -32,6 +32,14 @@ int wmain() {
     check("opens", d && d->count() == 3);
     check("text", d && has(*d, 0, L"Sample page 1"));
     check("find", d && d->find(2, L"ZEBRA").size() == 1 && d->find(0, L"zebra").empty());
+    auto picked = [&](std::pair<int, int> span) {
+        return span.first < 0 ? std::wstring() : d->textOf(0, span.first, span.second - span.first + 1);
+    };
+    int fox = d && !d->find(0, L"quick").empty() ? d->find(0, L"quick")[0].first : -1;
+    check("a word is picked whole", picked(d->wordAt(0, fox + 2)) == L"quick");
+    check("a line is picked whole", picked(d->lineAt(0, fox + 2)) == L"the quick brown fox");
+    check("the first line stops at its end", picked(d->lineAt(0, 0)) == L"Sample page 1");
+    check("a space is not a word", d->wordAt(0, fox - 1).first < 0);
     auto outline = d->outline();
     check("contents", outline.size() == 1 && outline[0].title == L"Second page" && outline[0].page == 1);
     OutlineTree tree;
