@@ -32,8 +32,8 @@ void add(Rgb& to, Rgb light, float amount = 1) {
 Image lightMap(int w, int h, float screenW, float screenH, float x, float y, float reach, bool ambient) {
     static const Stop room[] = { { 0, 0xfff8ea }, { .45f, 0xeadcc2 }, { 1, 0x8d7f6e } };
     static const Stop spill[] = { { 0, 0x62564a }, { .6f, 0x2e2721 }, { 1, 0 } };    // so the keys can be found
-    static const Stop beam[] = { { 0, 0xc4b193 }, { .3f, 0xa8957a }, { .65f, 0x534636 }, { 1, 0 } };
-    static const Stop heart[] = { { 0, 0x6e6250 }, { 1, 0 } };      // on the letters being typed
+    static const Stop beam[] = { { 0, 0x877a66 }, { .3f, 0x746754 }, { .65f, 0x3a3227 }, { 1, 0 } };
+    static const Stop heart[] = { { 0, 0x1c1914 }, { 1, 0 } };      // on the letters being typed: a touch, no hot spot
 
     Image out;
     out.w = w;
