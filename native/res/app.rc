@@ -7,6 +7,7 @@
 // the font of buttons and menus, trimmed by tools/make-font.py; the ids are FIRST_FONT_RESOURCE and up in app.h
 101 RCDATA "fonts/Literata-Regular.ttf"
 102 RCDATA "fonts/Literata-SemiBold.ttf"
+103 RCDATA "fonts/CourierPrime-Regular.ttf"     // typed on the typewriter
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,0,0,0

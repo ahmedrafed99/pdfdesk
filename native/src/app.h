@@ -4,6 +4,7 @@
 // home.cpp: the home screen   recent.cpp: the files opened lately
 // signatures.cpp   merge.cpp   merge_preview.cpp   selection_bar.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 // theme.cpp: colours, fonts, paper and pencil, the theme chooser
+// typing.cpp: the typewriter (see typewriter.h)
 #pragma once
 #include "outline.h"
 #include <windowsx.h>
@@ -13,9 +14,9 @@
 
 constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
-enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW };
+enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW, TIMER_TYPED };
 
-enum class Mode { View, Home, Merge };   // a document with its tools, the home screen, or the merge screen
+enum class Mode { View, Home, Merge, Type };   // a document with its tools, the home screen, the merge screen or the typewriter
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
 enum class Icon { Select, Highlight, Draw, Text, Erase, Picture, Sign, Pages, Contents, Bookmark, Find, Undo, Redo, Up, Down, Plus, Minus, Copy, Trash, Full, Home };
 
@@ -41,7 +42,7 @@ struct Style {
 };
 
 enum { THEME_PAPER, THEME_PENCIL, THEME_NIGHT, THEME_BLACK, THEME_COUNT };
-constexpr int FIRST_FONT_RESOURCE = 101, LAST_FONT_RESOURCE = 102;     // see res/app.rc
+constexpr int FIRST_FONT_RESOURCE = 101, LAST_FONT_RESOURCE = 103;     // see res/app.rc
 constexpr const wchar_t* UI_FONT = L"Literata";                        // of buttons and menus
 
 struct Settings {
@@ -172,12 +173,14 @@ public:
     void focus();
     void restoreSession(const std::wstring& file);
     void themeChanged();
+    void startTyping();                    // typing.cpp
 
     void toast(const std::wstring& message, bool error = false);
 
 private:
     /* ----- frame (window.cpp) ----- */
     ID2D1HwndRenderTarget* rt = nullptr;
+    bool accelerated = false;              // only the typewriter draws with the graphics card
     ID2D1SolidColorBrush* brush = nullptr;
     float scale = 1;                       // device pixels per DIP
     float W = 0, H = 0;
@@ -486,6 +489,13 @@ private:
     void saveMergeList();
     void restoreMergeList();
     void clearMerge();
+
+    /* ----- typewriter (typing.cpp) ----- */
+    void leaveTyping();
+    void paintTyping();
+    bool typingKey(WPARAM vk);
+    void typed(wchar_t c);
+    void saveTyped();
 
     /* ----- autosave (session.cpp) ----- */
     std::wstring sessionId = uniqueId();

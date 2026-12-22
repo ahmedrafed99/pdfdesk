@@ -252,3 +252,16 @@ bool encodeImage(const Image& img, bool jpeg, Bytes& out) {
     GlobalUnlock(memory);
     return true;
 }
+
+ID2D1Bitmap* uploadBitmap(ID2D1RenderTarget* target, const Image& img) {
+    if (img.empty()) return nullptr;
+    Bytes px = img.px;
+    for (size_t i = 0; i < px.size(); i += 4) {
+        int a = px[i + 3];
+        if (a < 255) for (int c = 0; c < 3; c++) px[i + c] = (uint8_t)(px[i + c] * a / 255);
+    }
+    ID2D1Bitmap* bitmap = nullptr;
+    target->CreateBitmap(D2D1::SizeU(img.w, img.h), px.data(), img.w * 4,
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bitmap);
+    return bitmap;
+}

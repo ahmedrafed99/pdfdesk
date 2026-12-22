@@ -27,6 +27,7 @@ Output is in `native/build/`: `pdfdesk.exe` and `pdfium.dll` must stay together.
 | `src/reader.cpp` | side panel, find, selection, links, printing |
 | `src/home.cpp`, `src/recent.cpp` | the home screen and the list of recent files |
 | `src/signatures.cpp`, `src/merge.cpp` | signatures and the merge screen |
+| `src/typewriter*`, `src/typing.cpp` | the typewriter: text and keys, the picture, the light, the sounds, and its place in the window |
 | `src/theme.cpp` | themes, the font, paper texture, pencil, the theme chooser |
 | `src/session.cpp`, `src/main.cpp` | autosave and recovery, startup |
 | `tests/` | headless tests of the PDF core |
@@ -36,6 +37,21 @@ There is no separate edit mode: the selection tool reads (selects text, follows 
 
 The **Aa** button picks one of four themes: Paper, Pencil, Night paper or Black.
 Themes only change what is on screen: saved and printed PDFs keep their own colours and smooth lines.
+
+**Typewriter** on the home screen is for writing: every key swings its bar to the paper. The buttons choose sound,
+a focused or ambient light, the whole machine or a close view, and the font; **Save as PDF** turns the sheet into a
+new PDF. The sheet is kept as you type, and the app starts at the typewriter if it was closed there.
+
+Its pictures (`res/typewriter`) are rendered ahead of time, so the app only draws flat images. To redo them, with
+Blender and ffmpeg installed, run from the repo root:
+
+```powershell
+python tools/typewriter/fetch_assets.py
+python tools/typewriter/cut_sounds.py
+blender -b -P tools/typewriter/render_open.py -- open 100 64
+blender -b -P tools/typewriter/render_close.py -- close 100 64
+python tools/typewriter/pack.py
+```
 
 Each PDF reopens where it was last read, and starting the app on its own reopens the last PDF.
 

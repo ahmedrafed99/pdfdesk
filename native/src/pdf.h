@@ -90,6 +90,7 @@ struct MergeInput {
     std::string password;
     int rotation;
 };
+bool blankPdf(int pages, PageSize size, Bytes& out);
 bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& error);
 // puts the added files into base before its page "at" (count() for the end). The base keeps its
 // table of contents, links and password; its rotation field is not used

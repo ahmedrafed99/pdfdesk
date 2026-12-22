@@ -1,0 +1,14 @@
+Typewriter sounds and pictures
+
+Key and carriage sounds are cut from "WWS Typewriter" by Work With Sounds / Konrad Gutkowski,
+licensed under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://commons.wikimedia.org/wiki/File:WWS_Typewriter.ogg
+Changes: cut into single strikes and made louder.
+
+The bell is "typewriter ding" by _stubb, public domain (CC0).
+https://freesound.org/people/_stubb/sounds/406243/
+
+The pictures were rendered for this app. Their materials and room light are public domain (CC0),
+from ambientcg.com and polyhaven.com.
+
+The typewriter font is Courier Prime and the other is Literata, both under the SIL Open Font License.

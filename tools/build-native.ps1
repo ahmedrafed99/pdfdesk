@@ -30,7 +30,7 @@ $compile = @('/nologo', '/std:c++20', '/O1', '/GL', '/MT', '/EHsc', '/W3', '/utf
              '/DUNICODE', '/D_UNICODE', '/DNOMINMAX', "/I$pdfium\include", "/I$native\src")
 $libs = @("$pdfium\lib\pdfium.dll.lib", 'user32.lib', 'gdi32.lib', 'shell32.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib',
           'advapi32.lib', 'comdlg32.lib', 'comctl32.lib', 'd2d1.lib', 'dwrite.lib', 'windowscodecs.lib', 'dwmapi.lib',
-          'bcrypt.lib', 'uuid.lib', 'delayimp.lib')
+          'bcrypt.lib', 'uuid.lib', 'xaudio2.lib', 'dxguid.lib', 'delayimp.lib')
 # pdfium.dll is only loaded once a document is opened
 $link = @('/LTCG', '/OPT:REF', '/OPT:ICF', '/DELAYLOAD:pdfium.dll')
 
@@ -42,7 +42,10 @@ if ($LASTEXITCODE) { throw 'build failed' }
 Copy-Item "$pdfium\bin\pdfium.dll" $build -Force
 Copy-Item "$pdfium\LICENSE" "$build\licenses\pdfium.txt" -Force
 Copy-Item "$pdfium\licenses\*" "$build\licenses" -Recurse -Force
-Copy-Item "$native\res\fonts\Literata-OFL.txt" "$build\licenses" -Force
+Copy-Item "$native\res\fonts\*-OFL.txt" "$build\licenses" -Force
+Copy-Item "$native\res\typewriter-credits.txt" "$build\licenses" -Force
+# the typewriter's pictures and sounds sit beside the exe
+Copy-Item "$native\res\typewriter" $build -Recurse -Force
 
 if ($Test) {
     $testObj = Join-Path $obj 'test'

@@ -1,5 +1,6 @@
 // Startup: settings, one process for all windows, "Open with" arguments, recovery and file dialogs.
 #include "app.h"
+#include "typewriter.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -210,9 +211,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
     // started on its own: carry on with the document that was open last time
     if (Window::all.empty()) {
-        Window::create(true);
+        Window* first = Window::create(true);
         std::wstring last = lastDocument();
-        if (!last.empty() && fileExists(last)) openPath(last);
+        // closed while typing: back to the sheet; otherwise to the last document
+        if (first && Typewriter::shared().active) first->startTyping();
+        else if (!last.empty() && fileExists(last)) openPath(last);
     }
     if (Window::all.empty()) return 1;
 

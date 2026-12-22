@@ -515,6 +515,20 @@ bool insertPdfs(const MergeInput& base, const std::vector<MergeInput>& added, in
     return ok;
 }
 
+bool blankPdf(int pages, PageSize size, Bytes& out) {
+    initPdfium();
+    FPDF_DOCUMENT doc = FPDF_CreateNewDocument();
+    bool ok = doc != nullptr;
+    for (int i = 0; ok && i < pages; i++) {
+        FPDF_PAGE page = FPDFPage_New(doc, i, size.w, size.h);
+        ok = page && FPDFPage_GenerateContent(page);
+        if (page) FPDF_ClosePage(page);
+    }
+    ok = ok && save(doc, out);
+    if (doc) FPDF_CloseDocument(doc);
+    return ok;
+}
+
 bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& error) {
     initPdfium();
     FPDF_DOCUMENT merged = FPDF_CreateNewDocument();
