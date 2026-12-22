@@ -26,6 +26,7 @@ void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, 
     docName = name;
     offsets.assign(doc->count() + 1, 0);
     for (int i = 0; i < doc->count(); i++) offsets[i + 1] = offsets[i] + doc->size(i).h;
+    if (mode == Mode::Type) leaveTyping();
     mode = Mode::View;
     tool = Tool::Select;                   // a document opens for reading
     menuOpen = false;
@@ -307,16 +308,7 @@ bool Window::onPicture(const Obj& o) {
 }
 
 ID2D1Bitmap* Window::upload(const Image& img) {
-    if (!rt || img.empty()) return nullptr;
-    Bytes px = img.px;
-    for (size_t i = 0; i < px.size(); i += 4) {
-        int a = px[i + 3];
-        if (a < 255) for (int c = 0; c < 3; c++) px[i + c] = (uint8_t)(px[i + c] * a / 255);
-    }
-    ID2D1Bitmap* bitmap = nullptr;
-    rt->CreateBitmap(D2D1::SizeU(img.w, img.h), px.data(), img.w * 4,
-        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bitmap);
-    return bitmap;
+    return rt ? uploadBitmap(rt, img) : nullptr;
 }
 
 ID2D1Bitmap* Window::assetBitmap(int id) {

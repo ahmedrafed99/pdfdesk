@@ -1,5 +1,6 @@
 // The window frame: drawing helpers, password prompt and input routing.
 #include "app.h"
+#include "typewriter.h"
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -93,11 +94,14 @@ void Window::themeChanged() {
 
 /* ================= Device ================= */
 bool Window::ensureTarget() {
-    if (rt) return true;
+    if (rt && accelerated == (mode == Mode::Type)) return true;
+    dropTarget();
     RECT r;
     GetClientRect(hwnd, &r);
-    // software rendering: keeps the graphics driver out of the process, which saves tens of megabytes
-    auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE);
+    // software rendering: keeps the graphics driver out of the process, which saves tens of megabytes.
+    // The typewriter animates large pictures, which needs the graphics card
+    accelerated = mode == Mode::Type;
+    auto props = D2D1::RenderTargetProperties(accelerated ? D2D1_RENDER_TARGET_TYPE_DEFAULT : D2D1_RENDER_TARGET_TYPE_SOFTWARE);
     auto size = D2D1::SizeU(std::max(1L, r.right), std::max(1L, r.bottom));
     if (FAILED(d2dFactory()->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd, size), &rt))) return false;
     rt->SetDpi(96 * scale, 96 * scale);
@@ -106,6 +110,7 @@ bool Window::ensureTarget() {
 }
 
 void Window::dropTarget() {
+    if (mode == Mode::Type || accelerated) Typewriter::shared().drop();
     dropTiles();
     for (auto& a : assetBitmaps) release(a.second);
     assetBitmaps.clear();
@@ -365,14 +370,15 @@ void Window::paint() {
     rt->Clear(ColorF(palette().back));
 
     // the pages go underneath, so the bars are drawn after them
-    if (mode == Mode::Merge) paintMerge(BAR);
+    if (mode == Mode::Type) paintTyping();
+    else if (mode == Mode::Merge) paintMerge(BAR);
     else if (viewing()) {
         view = viewArea();
         paintPages();
         watchPlace();
     } else paintHome();
 
-    paintToolbar();
+    if (mode != Mode::Type) paintToolbar();
     if (viewing()) {
         paintToolRail();
         paintNavRail();
@@ -556,6 +562,7 @@ void Window::wheel(float delta, bool horizontal, Pt p) {
         float& scroll = preview.doc && p.x >= preview.pane.left ? preview.scroll : mergeScroll;
         scroll = std::max(0.0f, scroll + amount);
     }
+    else if (mode == Mode::Type) return;
     else if (!viewing()) homeScroll = std::max(0.0f, homeScroll + amount);
     else if (doc && GetKeyState(VK_CONTROL) < 0) setZoom(zoom * std::exp(delta / WHEEL_DELTA * 0.15f), false, &p);
     else if (doc && p.x >= view.right && p.x < W - RAIL && p.y > view.top) sideScroll = clampTo(sideScroll + amount, 0.0f, std::max(0.0f, sideContent - (H - view.top - 36)));
@@ -574,7 +581,9 @@ void Window::setMode(Mode m) {
     finishRename(true);
     if (m == Mode::Merge && doc) startMergeFromDocument();
     homeScroll = 0;
+    if (mode == Mode::Type) leaveTyping();
     mode = m;
+    if (mode == Mode::Type) { Typewriter::shared().active = true; Typewriter::shared().save(); }
     if (mode != Mode::Merge) closePreview();     // gives its memory back
     selected = 0;
     stroking = {};
@@ -620,6 +629,7 @@ bool Window::key(WPARAM vk) {
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
     if (ctrl && vk == 'N') { Window::create(false); return true; }
     if (ctrl && vk == 'O') { mode == Mode::Merge ? chooseMergeFiles() : chooseAndOpen(); return true; }
+    if (mode == Mode::Type) return typingKey(vk);
     if (mode == Mode::Merge && vk == VK_ESCAPE) {
         if (preview.enlarged >= 0) { preview.enlarged = -1; invalidate(); }
         else setMode(Mode::View);
@@ -700,7 +710,9 @@ bool Window::key(WPARAM vk) {
 }
 
 void Window::character(wchar_t c) {
-    if (!editing || passDone || signOpen) return;
+    if (passDone || signOpen) return;
+    if (mode == Mode::Type) return typed(c);
+    if (!editing) return;
     if (c == L'\r') editInsert(L"\n");
     else if (c == L'\t') editInsert(L"    ");
     else if (c >= 32 && c != 127) editInsert(std::wstring(1, c));
@@ -836,9 +848,14 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_KEYDOWN: if (key(w)) return 0; break;
     case WM_CHAR: character((wchar_t)w); return 0;
+    case WM_KEYUP:
+    case WM_KILLFOCUS:
+        if (mode == Mode::Type) { Typewriter::shared().letGo(); invalidate(); }
+        break;
     case WM_TIMER:
         KillTimer(hwnd, w);
-        if (w == TIMER_TOAST) toastText.clear();
+        if (w == TIMER_TYPED) Typewriter::shared().save();
+        else if (w == TIMER_TOAST) toastText.clear();
         else if (w == TIMER_ARMED) armedKey.clear();
         else if (w == TIMER_TIP) tipVisible = true;
         else if (w == TIMER_FIND) startSearch();
@@ -875,6 +892,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
     }
     case WM_DROPFILES: drop((HDROP)w); return 0;
     case WM_CLOSE:
+        if (mode == Mode::Type) Typewriter::shared().save();    // the next start is at the typewriter again
         finishEditing();
         finishRename(true);
         if (dirty()) {

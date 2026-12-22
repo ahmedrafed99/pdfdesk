@@ -63,6 +63,7 @@ struct Image {
 bool decodeImage(const Bytes& file, Image& out, int maxSide = 2400);
 bool encodeImage(const Image& img, bool jpeg, Bytes& out);
 bool isJpeg(const Bytes& file);
+ID2D1Bitmap* uploadBitmap(ID2D1RenderTarget* target, const Image& img);   // premultiplies the alpha
 
 class Writer {
 public:
