@@ -60,6 +60,11 @@ IDWriteFontCollection* uiCollection() {
 static int mix(int from, int to, int v) { return from + (to - from) * v / 255; }
 static int channel(uint32_t color, int shift) { return (color >> shift) & 255; }
 
+uint32_t blend(uint32_t color, uint32_t with, int by) {
+    auto part = [&](int shift) { return mix(channel(color, shift), channel(with, shift), by) << shift; };
+    return part(16) | part(8) | part(0);
+}
+
 // colours turned over for a dark page with their hue kept: 0 is white paper, 255 black ink
 static void invert(int& r, int& g, int& b) {
     float x = 255.0f - r, y = 255.0f - g, z = 255.0f - b;

@@ -40,6 +40,10 @@ std::vector<Pt> placedPoints(const Obj& o) {
     return out;
 }
 
+float drawnWidth(const Obj& o) {
+    return o.width * (o.bw && o.bh ? std::sqrt((o.w / o.bw) * (o.h / o.bh)) : 1);
+}
+
 IDWriteTextLayout* textLayout(const std::wstring& text, int font, float size, bool bold) {
     const Font& f = fontOf(font);
     Com<IDWriteTextFormat> format;

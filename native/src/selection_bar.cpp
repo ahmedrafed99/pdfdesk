@@ -1,4 +1,4 @@
-// The small bar of choices beside selected text: Copy, Highlight, Find. A right click brings it to the pointer.
+// The small bar of choices beside selected text: highlight colours, copy, find, bookmark. A right click brings it to the pointer.
 #include "app.h"
 
 void Window::showSelectionBarAt(Pt p) {
@@ -34,7 +34,8 @@ void Window::paintSelectionBar() {
     Box start, end;
     if (!lineOf(first, start) || !lineOf(last, end) || end.bottom < view.top || start.top > view.bottom) return;
 
-    const float buttonW = 86, width = buttonW * 3 + 8, height = 36;
+    constexpr float dot = 24, cell = 34, height = 36;
+    const float width = 4 + (std::size(MARKERS) + 1) * dot + 9 + 3 * cell + 4;
     float x = barAt ? barAt->x : start.left;
     float y = barAt ? barAt->y - height - 6 : start.top - height - 6;
     if (y < view.top + 6) y = barAt ? barAt->y + 10 : end.bottom + 6;
@@ -46,10 +47,29 @@ void Window::paintSelectionBar() {
     fill(bar, p.bar, 9);
     stroke(bar, p.edge, 9);
     hit(bar, nullptr, L"", IDC_ARROW);
-    auto choice = [&](int i, const wchar_t* text, std::function<void()> action, const wchar_t* tipText) {
-        button(box(x + 4 + i * buttonW, y + 4, buttonW, height - 8), text, FLAT, std::move(action), tipText);
+    float at = x + 4;
+    // the ring shows what the selected text is highlighted with: the same colour again takes it off
+    auto marked = markedColor(selectedLines());
+    auto mark = [this](uint32_t color) {
+        settings.highlight.color = color;
+        saveSettings();
+        highlightSelection(true);
     };
-    choice(0, L"Copy", [this] { copyText(); }, L"Ctrl+C");
-    choice(1, L"Highlight", [this] { highlightSelection(); }, L"");
-    choice(2, L"Find", [this] { findSelection(); }, L"Find this text in the document");
+    for (uint32_t color : MARKERS) {
+        swatch({ at + dot / 2, y + height / 2 }, color, marked == color, [mark, color] { mark(color); });
+        at += dot;
+    }
+    uint32_t current = marked.value_or(settings.highlight.color);
+    iconButton(box(at, y + 6, dot, dot), Icon::Plus, FLAT,
+               [this, mark, current, under = Pt{ x, y + height + 6 }] { openPicker(under, current, mark); }, L"More colours");
+    at += dot;
+    fill(box(at + 4, y + 8, 1, height - 16), p.border);
+    at += 9;
+    auto choice = [&](Icon icon, std::function<void()> action, const wchar_t* tipText) {
+        iconButton(box(at, y + 4, cell, height - 8), icon, FLAT, std::move(action), tipText);
+        at += cell;
+    };
+    choice(Icon::Copy, [this] { copyText(); }, L"Copy (Ctrl+C)");
+    choice(Icon::Find, [this] { findSelection(); }, L"Find this text in the document");
+    choice(Icon::Bookmark, [this, page = first.page] { toggleMark(page); }, L"Bookmark this page (Ctrl+B)");
 }

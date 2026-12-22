@@ -62,7 +62,7 @@ void Window::makeEditFont() {
     uiCollection();                         // makes the bundled fonts known to GDI as well
     HFONT old = editFont;
     editFont = CreateFontW(-(int)(13 * scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, UI_FONT);
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit, &hexEdit })
         if (e->hwnd) { SendMessageW(e->hwnd, WM_SETFONT, (WPARAM)editFont, TRUE); e->shown = false; }
     if (old) DeleteObject(old);
 }
@@ -82,10 +82,12 @@ void Window::themeChanged() {
     assetBitmaps.clear();
     for (auto& t : thumbs) release(t.second);
     thumbs.clear();
+    for (auto& c : covers) release(c.second);
+    covers.clear();
     for (auto& i : items) release(i->thumb);
     preview.drop();
     InvalidateRect(hwnd, nullptr, TRUE);
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit, &hexEdit })
         if (e->hwnd) InvalidateRect(e->hwnd, nullptr, TRUE);
 }
 
@@ -109,6 +111,8 @@ void Window::dropTarget() {
     assetBitmaps.clear();
     for (auto& t : thumbs) release(t.second);
     thumbs.clear();
+    for (auto& c : covers) release(c.second);
+    covers.clear();
     for (auto& i : items) release(i->thumb);
     preview.drop();
     for (auto& s : signatures) release(s.bitmap);
@@ -137,6 +141,15 @@ void Window::stroke(const Box& b, uint32_t color, float radius, float width, boo
     brush->SetColor(ColorF(color));
     if (radius > 0) rt->DrawRoundedRectangle(D2D1::RoundedRect(b, radius, radius), brush, width, dashed ? dash : nullptr);
     else rt->DrawRectangle(b, brush, width, dashed ? dash : nullptr);
+}
+
+void Window::gradient(const Box& b, const std::vector<D2D1_GRADIENT_STOP>& stops, bool vertical) {
+    Com<ID2D1GradientStopCollection> collection;
+    Com<ID2D1LinearGradientBrush> shade;
+    D2D1_POINT_2F from{ b.left, b.top }, to{ vertical ? b.left : b.right, vertical ? b.bottom : b.top };
+    if (SUCCEEDED(rt->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), &collection))
+        && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(from, to), collection, &shade)))
+        rt->FillRectangle(b, shade);
 }
 
 static IDWriteTextFormat* uiFormat(float size, bool bold) {
@@ -178,7 +191,7 @@ void Window::hit(const Box& b, std::function<void(Pt)> down, const std::wstring&
     hits.push_back({ b, std::move(down), tipText, cursor });
 }
 
-void Window::button(const Box& b, const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tipText) {
+uint32_t Window::button(const Box& b, const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tipText) {
     const Theme& p = palette();
     bool disabled = flags & DISABLED, solid = !disabled && (flags & (PRIMARY | ACTIVE)), hover = !disabled && !drag && inside(b, mouse);
     uint32_t back = solid ? (hover ? p.accentHover : p.accent) : hover ? p.hover : p.field;
@@ -188,10 +201,16 @@ void Window::button(const Box& b, const std::wstring& text, int flags, std::func
     if (!(flags & FLAT) || solid || hover) fill(b, back, 7);
     if (!(flags & FLAT) && !solid) stroke(b, hover ? ((flags & DANGER) ? 0xdc2626 : p.edge) : p.border, 7);
     label(text, { b.left + 2, b.top, b.right - 2, b.bottom - 1 }, ink, Align::Center, (flags & SMALL) ? 12.0f : 13.0f, solid);
-    hit(b, [this, b, action = std::move(action), disabled](Pt) {
-        if (disabled) return;
+    onClick(b, std::move(action), tipText, !disabled);
+    return ink;
+}
+
+// acts when the press is released on the same spot
+void Window::onClick(const Box& b, std::function<void()> action, const std::wstring& tipText, bool enabled) {
+    hit(b, [this, b, action = std::move(action), enabled](Pt) {
+        if (!enabled) return;
         drag.up = [b, action](Pt at) { if (inside(b, at)) action(); };
-    }, tipText, disabled ? IDC_ARROW : IDC_HAND);
+    }, tipText, enabled ? IDC_HAND : IDC_ARROW);
 }
 
 void Window::slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change) {
@@ -258,6 +277,9 @@ LRESULT CALLBACK Window::editProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         } else if (h == self->markEdit.hwnd) {
             if (w == VK_RETURN) { self->finishRename(true); SetFocus(self->hwnd); return 0; }
             if (w == VK_ESCAPE) { self->finishRename(false); SetFocus(self->hwnd); return 0; }
+        } else if (h == self->hexEdit.hwnd) {
+            if (w == VK_RETURN) { self->typedHex(); self->addMixedColor(); SetFocus(self->hwnd); return 0; }
+            if (w == VK_ESCAPE) { self->closePicker(); SetFocus(self->hwnd); return 0; }
         } else if (h == self->afterEdit.hwnd) {
             if (w == VK_RETURN || w == VK_ESCAPE) { SetFocus(self->hwnd); self->invalidate(); return 0; }
         }
@@ -337,29 +359,29 @@ void Window::paint() {
     W = size.width;
     H = size.height;
     hits.clear();
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit }) e->used = false;
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit, &hexEdit }) e->used = false;
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
     rt->Clear(ColorF(palette().back));
 
     // the pages go underneath, so the bars are drawn after them
-    float top = barHeight();
-    if (mode == Mode::Merge) paintMerge(top);
-    else if (doc) {
-        view = { sideWidth(), top, W, H };
+    if (mode == Mode::Merge) paintMerge(BAR);
+    else if (viewing()) {
+        view = viewArea();
         paintPages();
         watchPlace();
-    } else paintEmpty();
+    } else paintHome();
 
     paintToolbar();
-    if (mode != Mode::Merge && doc) {
-        if (settings.side) paintSidebar(top);
-        bool panel = mode == Mode::Read ? marking : W < 1300 && styleWidth() > 0;
+    if (viewing()) {
+        paintToolRail();
+        paintNavRail();
+        if (settings.side) paintSidebar(BAR);
         paintSelectionBar();
-        if (findOpen) paintFindBar(top + (panel ? 48 : 0));
-        paintMarkers(top);
-        paintStylePanel(top);
+        if (findOpen) paintFindBar(BAR);
+        paintStyleBar();
     }
+    paintPicker();
     paintMenu();
     paintLooks();
     if (mode == Mode::Merge) paintEnlarged();
@@ -369,13 +391,13 @@ void Window::paint() {
     paintTip();
 
     HRESULT result = rt->EndDraw();
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit, &hexEdit })
         if (!e->used && e->shown) {
             e->shown = false;
             if (GetFocus() == e->hwnd) SetFocus(hwnd);
             ShowWindow(e->hwnd, SW_HIDE);
         }
-    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit })
+    for (EditBox* e : { &pageEdit, &findEdit, &nameEdit, &passEdit, &markEdit, &afterEdit, &hexEdit })
         if (e->used) RedrawWindow(e->hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     EndPaint(hwnd, &ps);
     if (result == D2DERR_RECREATE_TARGET) { dropTarget(); invalidate(); }
@@ -395,6 +417,12 @@ void Window::paintTip() {
     float x = clampTo((tipFor.left + tipFor.right - w) / 2, 4.0f, std::max(4.0f, W - w - 4));
     float y = tipFor.bottom + 6;
     if (y + 24 > H) y = tipFor.top - 30;
+    // the tips of the rails open sideways, so they do not cover the next button
+    bool leftRail = tipFor.right <= RAIL, rightRail = tipFor.left >= W - RAIL;
+    if (doc && mode == Mode::View && tipFor.top >= BAR && (leftRail || rightRail)) {
+        x = leftRail ? RAIL + 6 : W - RAIL - w - 6;
+        y = (tipFor.top + tipFor.bottom) / 2 - 12;
+    }
     Box b = box(x, y, w, 24);
     fill(b, palette().toast, 5);
     label(tip, b, palette().toastInk, Align::Center, 12);
@@ -426,7 +454,7 @@ void Window::answerPassword(bool ok) {
 void Window::paintPassword() {
     const Theme& p = palette();
     hits.clear();
-    pageEdit.used = findEdit.used = nameEdit.used = markEdit.used = afterEdit.used = false;
+    pageEdit.used = findEdit.used = nameEdit.used = markEdit.used = afterEdit.used = hexEdit.used = false;
     fill({ 0, 0, W, H }, p.scrim, 0, 0.45f);
     Box d = box((W - 420) / 2, std::max(20.0f, (H - 170) / 2), 420, 170);
     fill(d, p.bar, 12);
@@ -521,14 +549,16 @@ void Window::wheel(float delta, bool horizontal, Pt p) {
     float amount = -delta / WHEEL_DELTA * 90;
     if (passDone) return;
     menuOpen = looksOpen = false;
+    picker = {};
     if (signOpen) signScroll = std::max(0.0f, signScroll + amount);
     else if (mode == Mode::Merge) {
         if (preview.enlarged >= 0) return;
         float& scroll = preview.doc && p.x >= preview.pane.left ? preview.scroll : mergeScroll;
         scroll = std::max(0.0f, scroll + amount);
     }
+    else if (!viewing()) homeScroll = std::max(0.0f, homeScroll + amount);
     else if (doc && GetKeyState(VK_CONTROL) < 0) setZoom(zoom * std::exp(delta / WHEEL_DELTA * 0.15f), false, &p);
-    else if (doc && p.x < sideWidth() && p.y > view.top) sideScroll = clampTo(sideScroll + amount, 0.0f, std::max(0.0f, sideContent - (H - view.top - 36)));
+    else if (doc && p.x >= view.right && p.x < W - RAIL && p.y > view.top) sideScroll = clampTo(sideScroll + amount, 0.0f, std::max(0.0f, sideContent - (H - view.top - 36)));
     else if (doc) {
         if (horizontal || GetKeyState(VK_SHIFT) < 0) scrollBy(horizontal ? -amount : amount, 0);
         else scrollBy(0, amount);
@@ -543,17 +573,15 @@ void Window::setMode(Mode m) {
     finishEditing();
     finishRename(true);
     if (m == Mode::Merge && doc) startMergeFromDocument();
-    float before = barHeight();
-    bool wasViewing = mode != Mode::Merge;
+    homeScroll = 0;
     mode = m;
     if (mode != Mode::Merge) closePreview();     // gives its memory back
     selected = 0;
     stroking = {};
     menuOpen = false;
-    if (mode != Mode::Merge && doc) {
-        view = { sideWidth(), barHeight(), W, H };
-        // the toolbar changes height: keep the text where it was on screen
-        if (wasViewing) scrollY += barHeight() - before;
+    picker = {};
+    if (viewing()) {
+        view = viewArea();
         if (fit) setZoom(0, true);
         clampScroll();
     }
@@ -587,23 +615,24 @@ bool Window::key(WPARAM vk) {
         else if (ctrl && vk == 'V') pasteImage();
         return true;
     }
+    if (picker.open && vk == VK_ESCAPE) { closePicker(); return true; }
     if (looksOpen && vk == VK_ESCAPE) { looksOpen = false; invalidate(); return true; }
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
     if (ctrl && vk == 'N') { Window::create(false); return true; }
     if (ctrl && vk == 'O') { mode == Mode::Merge ? chooseMergeFiles() : chooseAndOpen(); return true; }
     if (mode == Mode::Merge && vk == VK_ESCAPE) {
         if (preview.enlarged >= 0) { preview.enlarged = -1; invalidate(); }
-        else setMode(Mode::Read);
+        else setMode(Mode::View);
         return true;
     }
     // Esc closes whatever is open first, and leaves full screen when there is nothing else
-    if (fullscreen && vk == VK_ESCAPE && !menuOpen && !findOpen && !editing && !selected && !marking && !hasTextSelection()) {
+    if (fullscreen && vk == VK_ESCAPE && !menuOpen && !findOpen && !editing && !selected && tool == Tool::Select && !hasTextSelection()) {
         toggleFullscreen();
         return true;
     }
-    if (mode == Mode::Merge || !doc) return false;
+    if (mode == Mode::Home && doc && vk == VK_ESCAPE) { setMode(Mode::View); return true; }
+    if (!viewing()) return false;
     if (menuOpen && vk == VK_ESCAPE) { menuOpen = false; invalidate(); return true; }
-    bool edits = mode == Mode::Edit;
     if (editing) {
         editKey(vk);
         invalidate();
@@ -616,15 +645,15 @@ bool Window::key(WPARAM vk) {
         else if (vk == 'S') save();
         else if (vk == 'Z') undo(shift);
         else if (vk == 'Y') undo(true);
-        else if (vk == 'D' && edits) duplicate();
+        else if (vk == 'D') duplicate();
         else if (vk == 'C') copyText();
         else if (vk == 'A') {
             // the drawing tools keep no text selection
-            if (edits) setTool(Tool::Select);
+            setTool(Tool::Select);
             select(0);
             selectAll();
         }
-        else if (vk == 'V' && edits) pasteImage();
+        else if (vk == 'V') pasteImage();
         else if (vk == VK_OEM_PLUS || vk == VK_ADD) setZoom(zoom * 1.2f);
         else if (vk == VK_OEM_MINUS || vk == VK_SUBTRACT) setZoom(zoom / 1.2f);
         else if (vk == '0' || vk == VK_NUMPAD0) setZoom(0, true);
@@ -637,11 +666,11 @@ bool Window::key(WPARAM vk) {
     if (GetKeyState(VK_MENU) < 0) return false;
     float page = std::max(60.0f, heightOf(view) - 60);
     if (vk == VK_F3) findOpen ? stepFind(shift ? -1 : 1) : openFind();
-    else if (vk == 'V' && edits) setTool(Tool::Select);
-    else if (vk == 'T' && edits) setTool(Tool::Text);
-    else if (vk == 'D' && edits) setTool(Tool::Draw);
-    else if (vk == 'H') edits ? setTool(Tool::Highlight) : toggleMarking();
-    else if (vk == 'E' && edits) setTool(Tool::Erase);
+    else if (vk == 'V') setTool(Tool::Select);
+    else if (vk == 'T') setTool(Tool::Text);
+    else if (vk == 'D') setTool(Tool::Draw);
+    else if (vk == 'H') toggleMarking();
+    else if (vk == 'E') setTool(Tool::Erase);
     else if (vk == VK_PRIOR) scrollBy(0, -page);
     else if (vk == VK_NEXT) scrollBy(0, page);
     else if (vk == VK_SPACE) scrollBy(0, shift ? -page : page);
@@ -657,7 +686,7 @@ bool Window::key(WPARAM vk) {
             commit();
         } else return false;
     } else {
-        if (vk == VK_ESCAPE) { if (findOpen) closeFind(); else marking = false; selA = selB = {}; }
+        if (vk == VK_ESCAPE) { if (findOpen) closeFind(); else setTool(Tool::Select); selA = selB = {}; }
         else if (vk == VK_LEFT) goToPage(currentPage() - 1);
         else if (vk == VK_RIGHT) goToPage(currentPage() + 1);
         else if (vk == VK_UP) scrollBy(0, -60);
@@ -715,7 +744,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         W = LOWORD(l) / scale;
         H = HIWORD(l) / scale;
         if (doc) {
-            view = { sideWidth(), barHeight(), W, H };
+            view = viewArea();
             if (fit && mode != Mode::Merge) setZoom(0, true);
             clampScroll();
         }
@@ -741,7 +770,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: mouseDown(point(l)); return 0;
     case WM_LBUTTONDBLCLK:
         mouseDown(point(l));
-        if (!signOpen && !passDone && mode == Mode::Edit && doc && inside(view, point(l))) pageDouble(point(l));
+        if (!signOpen && !passDone && mode == Mode::View && doc && inside(view, point(l))) pageDouble(point(l));
         return 0;
     case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT track{ sizeof track, TME_LEAVE, hwnd, 0 };
@@ -754,7 +783,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     case WM_LBUTTONUP: mouseUp(point(l)); return 0;
     case WM_RBUTTONUP:
-        if (!signOpen && !passDone && mode != Mode::Merge) showSelectionBarAt(point(l));
+        if (!signOpen && !passDone && viewing()) showSelectionBarAt(point(l));
         return 0;
     case WM_CAPTURECHANGED:
         if ((HWND)l != hwnd && drag) { auto up = drag.up; drag = {}; if (up) up(mouse); invalidate(); }
@@ -774,13 +803,12 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             // over the pages the cursor follows the tool and what is under it
             if (cursor == nullptr) {
                 cursor = IDC_ARROW;
-                Tool active = mode == Mode::Edit ? tool : Tool::Select;
-                if (mode == Mode::Read && marking && doc) {
+                if (tool == Tool::Highlight && doc) {
                     int page = pageAt(mouse);
-                    if (page >= 0) cursor = hasText(page) ? IDC_IBEAM : IDC_CROSS;
+                    if (page >= 0) cursor = overText(page, toPage(page, mouse)) ? IDC_IBEAM : IDC_CROSS;
                 }
-                else if (active == Tool::Text) cursor = IDC_IBEAM;
-                else if (active != Tool::Select) cursor = IDC_CROSS;
+                else if (tool == Tool::Text) cursor = IDC_IBEAM;
+                else if (tool != Tool::Select) cursor = IDC_CROSS;
                 else if (doc) {
                     int page = pageAt(mouse);
                     if (page >= 0) {
@@ -793,7 +821,9 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
                             if (std::hypot(q.x - b.right, q.y - b.bottom) * zoom <= 11) cursor = IDC_SIZENWSE;
                         }
                         if (cursor == IDC_ARROW) {
-                            if (mode == Mode::Edit && objectAt(page, q)) cursor = IDC_SIZEALL;
+                            Obj* under = byId(objectAt(page, q));
+                            // a highlight over text leaves the text selectable
+                            if (under && !(under->highlight && overText(page, q))) cursor = IDC_SIZEALL;
                             else if (doc->linkAt(page, q.x, q.y, target, url)) cursor = IDC_HAND;
                             else if (doc->charAt(page, q.x, q.y, 3) >= 0) cursor = IDC_IBEAM;
                         }
@@ -826,6 +856,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             SetTimer(hwnd, TIMER_FIND, 200, nullptr);
         }
         if (HIWORD(w) == EN_SETFOCUS && (from == pageEdit.hwnd || from == afterEdit.hwnd)) PostMessageW(from, EM_SETSEL, 0, -1);
+        if (HIWORD(w) == EN_CHANGE && from == hexEdit.hwnd && GetFocus() == from) typedHex();
         if (HIWORD(w) == EN_SETFOCUS && from == afterEdit.hwnd) { insertWhere = 2; invalidate(); }
         if (HIWORD(w) == EN_CHANGE && from == afterEdit.hwnd && GetFocus() == from) {
             afterPage = _wtoi(textIn(afterEdit).c_str());
