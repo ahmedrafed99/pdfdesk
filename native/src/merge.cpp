@@ -172,7 +172,6 @@ void Window::merge(bool thenEdit) {
     if (!target) return;
     target->setDocument(std::move(d), L"", L"merged.pdf");
     target->neverSaved = true;
-    target->setMode(Mode::Edit);
     target->changed();
 }
 
@@ -345,7 +344,7 @@ void Window::paintMerge(float top) {
         if (!into) y += 8;
         int few = items.size() < 2 ? DISABLED : 0;
         button(box(left, y, 150, 40), L"Merge & Save", PRIMARY | few, [this] { merge(false); });
-        button(box(left + 160, y, 130, 40), L"Merge & Edit", few, [this] { merge(true); });
+        button(box(left + 160, y, 130, 40), L"Merge & Open", few, [this] { merge(true); });
         button(box(left + 300, y, 100, 40), L"Clear all", 0, [this] { clearMerge(); });
         y += 46;
         label(mergeStatus, box(left, y, width, 22), mergeState == 1 ? 0x16a34a : mergeState == 2 ? 0xdc2626 : p.muted, Align::Left, 12);

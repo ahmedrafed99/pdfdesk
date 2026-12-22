@@ -26,18 +26,20 @@ void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, 
     docName = name;
     offsets.assign(doc->count() + 1, 0);
     for (int i = 0; i < doc->count(); i++) offsets[i + 1] = offsets[i] + doc->size(i).h;
-    mode = Mode::Read;                     // a document opens for reading
-    marking = menuOpen = false;
+    mode = Mode::View;
+    tool = Tool::Select;                   // a document opens for reading
+    menuOpen = false;
     fit = true;
     scrollX = scrollY = 0;
     RECT r;
     GetClientRect(hwnd, &r);
     W = r.right / scale;
     H = r.bottom / scale;
-    view = { sideWidth(), barHeight(), W, H };
+    view = viewArea();
     zoom = fitZoom();
     readerOpened();
     if (!path.empty()) rememberLast(path);
+    noteOpened();
     updateTitle();
     invalidate();
 }
@@ -46,6 +48,7 @@ void Window::closeDocument() {
     if (!doc) return;
     editing = selected = 0;
     menuOpen = false;
+    picker = {};
     dropSession();
     savePlace(markKey);
     forgetCurrentItem();
@@ -155,6 +158,7 @@ void Window::setTool(Tool t) {
     finishEditing();
     tool = t;
     if (tool != Tool::Select) { selected = 0; selA = selB = {}; }
+    stroking = {};
     invalidate();
 }
 
@@ -356,7 +360,7 @@ void Window::renderOne() {
     renderQueued = false;
     if (!rt) return;
     if (mode == Mode::Merge) return renderPreview();
-    if (!doc) return;
+    if (!viewing()) return;
     int i = firstPageBelow(doc->count(), [this](int n) { return pageTop(n) + doc->size(n).h * zoom; }, view.top);
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         RECT need;
@@ -387,20 +391,6 @@ void Window::queueRender() {
     PostMessageW(hwnd, WM_APP_RENDER, 0, 0);
 }
 
-void Window::paintEmpty() {
-    const Theme& p = palette();
-    Box zone = box((W - 640) / 2, 130, 640, 220);
-    bool hover = inside(zone, mouse);
-    fill(zone, hover ? p.hover : p.bar, 14);
-    stroke(zone, hover ? p.accent : p.border, 14, 2, true);
-    label(loading ? L"Opening…" : L"Drop a PDF here or click to browse", box(zone.left, zone.top + 76, 640, 30), p.text, Align::Center, 17, true);
-    label(L"Your files and signatures stay on this computer. Nothing is uploaded.", box(zone.left, zone.top + 114, 640, 22), p.muted);
-    hit(zone, [this](Pt) { chooseAndOpen(); });
-    std::wstring manage = L"Manage saved signatures";
-    float w = measure(manage) + 24;
-    button(box((W - w) / 2, zone.bottom + 18, w, 30), manage, FLAT, [this] { openSignatures(); });
-}
-
 void Window::paintPages() {
     const Theme& p = palette();
     clampScroll();
@@ -425,13 +415,8 @@ void Window::paintPages() {
         if (!tileCovers(i, need)) missing = true;
         // paper bends into the binding: a soft shade down the left edge
         if (settings.theme == THEME_PAPER) {
-            D2D1_GRADIENT_STOP stops[] = { { 0, ColorF(0x6b4e1e, 0.11f) }, { 1, ColorF(0x6b4e1e, 0.0f) } };
-            Com<ID2D1GradientStopCollection> collection;
-            Com<ID2D1LinearGradientBrush> shade;
-            if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &collection))
-                && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ b.left, 0 }, { b.left + widthOf(b) * 0.07f, 0 }),
-                                                           collection, &shade)))
-                rt->FillRectangle({ b.left, b.top, b.left + widthOf(b) * 0.07f, b.bottom }, shade);
+            gradient({ b.left, b.top, b.left + widthOf(b) * 0.07f, b.bottom },
+                     { { 0, ColorF(0x6b4e1e, 0.11f) }, { 1, ColorF(0x6b4e1e, 0.0f) } }, false);
         }
         paintHighlights(i, b);
         rt->PushAxisAlignedClip(b, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -536,10 +521,9 @@ void Window::paintObject(const Obj& o, const Box& page) {
             for (auto& c : curves) sink->AddBezier(D2D1::BezierSegment({ c.c1.x, c.c1.y }, { c.c2.x, c.c2.y }, { c.end.x, c.end.y }));
             sink->EndFigure(D2D1_FIGURE_END_OPEN);
             sink->Close();
-            float k = o.id < 0 || !o.bw || !o.bh ? 1 : std::sqrt((o.w / o.bw) * (o.h / o.bh));
             // on dark pages a highlight keeps its own colour, faint enough for the text to show through
             bool light = !pagesInverted() || onPicture(o);
-            float width = o.width * k;
+            float width = o.id < 0 ? o.width : drawnWidth(o);
             if (o.highlight) {
                 if (pencilTheme() && pagesToned()) brush->SetColor(ColorF(0x55554f, 0.24f));
                 else brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
@@ -603,7 +587,6 @@ void Window::pagePress(Pt p) {
         return select(0);
     }
     Pt q = toPage(page, p);
-    if (mode == Mode::Read) return readPress(page, q);
     if (Obj* s = byId(selected)) {
         Box b = objectBox(*s);
         if (s->page == page && std::hypot(q.x - b.right, q.y - b.bottom) * zoom <= 11) {
@@ -621,7 +604,8 @@ void Window::pagePress(Pt p) {
         drag.up = [](Pt) {};
         return;
     }
-    if (tool == Tool::Draw || tool == Tool::Highlight) { finishEditing(); return startStroke(page, q); }
+    if (tool == Tool::Draw) { finishEditing(); return startStroke(page, q); }
+    if (tool == Tool::Highlight) { finishEditing(); return markPress(page, q); }
     if (tool == Tool::Erase) return startErase(p);
     if (tool == Tool::Text) {
         Obj* o = byId(under);
@@ -647,18 +631,27 @@ void Window::pagePress(Pt p) {
     }
     finishEditing();
     under = objectAt(page, q);
-    if (under) {
+    Obj* o = byId(under);
+    bool overMark = o && o->highlight && overText(page, q);
+    if (o && !overMark) {
         selA = selB = {};
         select(under);
         return startMove(page, q, under);
     }
     select(0);
     startTextSelection(page, q);
+    if (!overMark) return;
+    // dragging selects the text under a highlight; a plain click selects the highlight itself
+    auto follow = drag.up;
+    drag.up = [this, follow, under](Pt p) {
+        follow(p);
+        if (doc && !hasTextSelection()) select(under);
+    };
 }
 
 void Window::pageDouble(Pt p) {
     int page = pageAt(p);
-    if (page < 0 || mode != Mode::Edit || tool != Tool::Select) return;
+    if (page < 0 || tool != Tool::Select) return;
     Pt q = toPage(page, p);
     Obj* o = byId(objectAt(page, q));
     if (o && o->kind == Kind::Text) {
@@ -708,7 +701,7 @@ void Window::startResize(int page, Pt from) {
 
 void Window::startStroke(int page, Pt from) {
     selected = 0;
-    bool highlight = mode == Mode::Read || tool == Tool::Highlight;
+    bool highlight = tool == Tool::Highlight;
     const Style& s = highlight ? settings.highlight : settings.draw;
     stroking = {};
     stroking.id = -1;                   // marks points that are still in page coordinates
@@ -727,7 +720,10 @@ void Window::startStroke(int page, Pt from) {
         if (!doc || stroking.points.empty()) return;
         Obj o = std::move(stroking);
         stroking = {};
-        addStroke(std::move(o));
+        // a click with the highlighter on a highlight takes it away rather than adding a dot
+        Obj* under = o.highlight && o.points.size() == 1 ? byId(objectAt(o.page, o.points[0], true)) : nullptr;
+        if (under && under->highlight) removeObject(under->id);
+        else addStroke(std::move(o));
         commit();
     };
 }
@@ -956,7 +952,7 @@ void Window::placeImage(Bytes file, int pw, int ph, float widthShare, const Pt* 
 }
 
 void Window::pasteImage() {
-    if (!signOpen && (mode != Mode::Edit || !doc)) return;
+    if (!signOpen && !viewing()) return;
     Bytes file;
     std::wstring path;
     UINT pngFormat = RegisterClipboardFormatW(L"PNG");
@@ -1018,8 +1014,7 @@ void Window::drop(HDROP handle) {
         if (!hasDocument()) openDocument(path);
         else openPath(path);
     }
-    if (pdfs.empty() && !others.empty() && doc) {
-        if (mode != Mode::Edit) return toast(L"Switch to Edit to add pictures");
+    if (pdfs.empty() && !others.empty() && viewing()) {
         Pt p{ point.x / scale, point.y / scale };
         int page = pageAt(p);
         Bytes data;
@@ -1059,6 +1054,7 @@ void Window::save() {
         docPath = path;
         docName = fileName(path);
         rememberLast(path);
+        noteOpened();
     }
     autosave();
     updateTitle();

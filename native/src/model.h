@@ -54,6 +54,7 @@ using Assets = std::map<int32_t, Asset>;
 struct Curve { Pt c1, c2, end; };
 void smoothPath(const std::vector<Pt>& pts, Pt& start, std::vector<Curve>& out);
 std::vector<Pt> placedPoints(const Obj& o);
+float drawnWidth(const Obj& o);             // of a drawing's line, which grows when the drawing is resized
 
 // text laid out with fixed baselines so that the screen and the saved file agree
 IDWriteTextLayout* textLayout(const std::wstring& text, int font, float size, bool bold);

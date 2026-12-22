@@ -184,7 +184,7 @@ void Window::saveSignature() {
 void Window::paintSignatures() {
     const Theme& p = palette();
     hits.clear();
-    pageEdit.used = findEdit.used = markEdit.used = false;
+    pageEdit.used = findEdit.used = markEdit.used = hexEdit.used = false;
     fill({ 0, 0, W, H }, p.scrim, 0, 0.45f);
     hit({ 0, 0, W, H }, [this](Pt) { closeSignatures(); }, L"", IDC_ARROW);
 
@@ -205,7 +205,7 @@ void Window::paintSignatures() {
     float rows = (float)((signatures.size() + 3) / 4) * 112;
     signScroll = clampTo(signScroll, 0.0f, std::max(0.0f, rows - listH));
     rt->PushAxisAlignedClip(list, D2D1_ANTIALIAS_MODE_ALIASED);
-    bool canPlace = doc && mode == Mode::Edit;
+    bool canPlace = viewing();
     for (size_t i = 0; i < signatures.size(); i++) {
         SignatureFile& s = signatures[i];
         Box card = box(x + (i % 4) * 129.0f, y + (i / 4) * 112.0f - signScroll, 122, 104);

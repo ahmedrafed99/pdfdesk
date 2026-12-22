@@ -1,5 +1,7 @@
 // The application window. One process, one window per document, drawn with Direct2D.
-// window.cpp: frame, input   toolbar.cpp: toolbars and menus   editor.cpp: pages and editing   reader.cpp: sidebar, find, print
+// window.cpp: frame, input   toolbar.cpp: top bar and menu   rails.cpp: tool and navigation rails   stylebar.cpp: tool options
+// editor.cpp: pages and editing   reader.cpp: side panel, find, print   icons.cpp: button icons
+// home.cpp: the home screen   recent.cpp: the files opened lately
 // signatures.cpp   merge.cpp   merge_preview.cpp   selection_bar.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 // theme.cpp: colours, fonts, paper and pencil, the theme chooser
 #pragma once
@@ -13,8 +15,14 @@ constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
 enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW };
 
-enum class Mode { Read, Edit, Merge };
+enum class Mode { View, Home, Merge };   // a document with its tools, the home screen, or the merge screen
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
+enum class Icon { Select, Highlight, Draw, Text, Erase, Picture, Sign, Pages, Contents, Bookmark, Find, Undo, Redo, Up, Down, Plus, Minus, Copy, Trash, Full, Home };
+
+constexpr float BAR = 53;                // height of the top bar
+constexpr float RAIL = 52;               // width of the rails left and right of a document
+constexpr float SIDE = 210;              // width of the side panel
+inline constexpr uint32_t MARKERS[] = { 0xffd60a, 0x3fbf72, 0x4c93e6, 0xdf63a4 };    // highlighter colours
 
 using D2D1::ColorF;
 using Box = D2D1_RECT_F;
@@ -66,6 +74,7 @@ bool pagesInverted();
 bool pagesToned();
 bool pencilTheme();
 IDWriteFontCollection* uiCollection();
+uint32_t blend(uint32_t color, uint32_t with, int by);     // by 0..255: how far towards the other colour
 uint32_t inkColor(uint32_t color);          // how something written or drawn looks on screen
 void toneImage(Image& img, const std::vector<RECT>& pictures, int originX, int originY, bool textured);
 Image pencilTooth();
@@ -132,6 +141,26 @@ struct MergePreview {
     void drop();                        // the pictures, not the document
 };
 
+// recent.cpp
+struct Recent {
+    std::wstring path;
+    int page = 1, count = 0;
+};
+const std::vector<Recent>& recentFiles();                  // newest first
+void addRecent(const std::wstring& path, int page, int count);
+void updateRecent(const std::wstring& path, int page);
+void forgetRecent(const std::wstring& path);
+std::wstring coverFile(const std::wstring& path);          // where the picture of its first page is kept
+
+// the colour picker while it is open (colorpicker.cpp)
+struct ColorPicker {
+    bool open = false, mixing = false;      // mixing: making a colour of one's own
+    Pt at;
+    uint32_t current = 0;
+    std::function<void(uint32_t)> apply;
+    float h = 0, s = 0, v = 0;
+};
+
 class Window {
 public:
     static Window* create(bool restoreMerge);
@@ -161,13 +190,11 @@ private:
     std::wstring toastText;
     bool toastError = false;
     std::wstring armedKey;
-    Mode mode = Mode::Read;
-    bool marking = false;                  // the highlighter used while reading
+    Mode mode = Mode::View;
     bool menuOpen = false;
-    float markerAt = 0;                    // left edge of the Highlight button
     bool fullscreen = false;
     WINDOWPLACEMENT placement{};
-    EditBox pageEdit, findEdit, nameEdit, passEdit, markEdit, afterEdit;
+    EditBox pageEdit, findEdit, nameEdit, passEdit, markEdit, afterEdit, hexEdit;
     HFONT editFont = nullptr;
     HBRUSH editBrush = nullptr;
 
@@ -183,7 +210,12 @@ private:
     void stroke(const Box& b, uint32_t color, float radius = 0, float width = 1, bool dashed = false);
     void label(const std::wstring& s, const Box& b, uint32_t color, Align align = Align::Center, float size = 13, bool bold = false);
     float measure(const std::wstring& s, float size = 13, bool bold = false);
-    void button(const Box& b, const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tip = L"");
+    // returns the colour its content is drawn in
+    uint32_t button(const Box& b, const std::wstring& text, int flags, std::function<void()> action, const std::wstring& tip = L"");
+    void gradient(const Box& b, const std::vector<D2D1_GRADIENT_STOP>& stops, bool vertical);
+    void onClick(const Box& b, std::function<void()> action, const std::wstring& tip = L"", bool enabled = true);
+    void iconButton(const Box& b, Icon icon, int flags, std::function<void()> action, const std::wstring& tip);
+    void paintIcon(Icon icon, const Box& b, uint32_t color);
     void hit(const Box& b, std::function<void(Pt)> down, const std::wstring& tip = L"", LPCWSTR cursor = IDC_HAND);
     void slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change);
     void scrollbar(const Box& track, float content, float view, float& scroll);
@@ -193,15 +225,20 @@ private:
     // true on the second press within a few seconds
     bool confirmTwice(const std::wstring& key);
 
-    float barHeight() const;
     void paintToolbar();
     void paintMainRow();
     void paintPageBox(float left, float right, int page, int count);    // "Page [n] / count", centred if there is room
-    void paintEditRow(float top);
-    void paintStyle(float x, float y);
-    float styleWidth();
-    void paintStylePanel(float top);
-    void paintMarkers(float top);
+    void showPageNumber(const Box& field, int page);                    // the field a page number is typed into
+    void paintToolRail();                  // rails.cpp
+    void paintNavRail();
+    void paintStyleBar();                  // stylebar.cpp
+    ColorPicker picker;                    // colorpicker.cpp
+    void openPicker(Pt at, uint32_t current, std::function<void(uint32_t)> apply);
+    void closePicker();
+    void pickColor(uint32_t color);
+    void addMixedColor();
+    void typedHex();
+    void paintPicker();
     void paintMenu();
     void swatch(Pt centre, uint32_t color, bool on, std::function<void()> action);
     bool looksOpen = false;                 // the theme chooser
@@ -274,7 +311,13 @@ private:
     void goToPage(int i);
     void scrollBy(float dx, float dy);
     void paintPages();
-    void paintEmpty();
+    bool viewing() const { return doc && mode == Mode::View; }   // the pages are on screen
+    float homeScroll = 0;                  // home.cpp
+    std::map<std::wstring, ID2D1Bitmap*> covers;
+    void paintHome();
+    void paintCover(const std::wstring& path, const Box& area);
+    void noteOpened();
+    void openRecent(const std::wstring& path);
     void renderOne();
     void queueRender();
     bool tileCovers(int i, RECT& need) const;
@@ -287,10 +330,17 @@ private:
     Box objectBox(const Obj& o) const;     // page points
     int objectAt(int page, Pt p, bool drawingsOnly = false);
     void pagePress(Pt p);
-    void readPress(int page, Pt at);
+    void markPress(int page, Pt at);       // a press with the highlighter
+    bool overText(int page, Pt at);
     bool hasText(int page);
     void toggleMarking();
-    void highlightSelection();
+    // toggle: the same colour a second time takes the highlight off, and the text stays selected
+    void highlightSelection(bool toggle = false);
+    std::vector<std::pair<int, Rect>> selectedLines();         // page and box of each selected line
+    // the highlight colour covering all of these lines
+    std::optional<uint32_t> markedColor(const std::vector<std::pair<int, Rect>>& lines) const;
+    void addMark(int page, float x0, float x1, float middle, float width, uint32_t color);
+    void cutMarks(const std::vector<std::pair<int, Rect>>& lines);
     void addStroke(Obj o);                 // points in page coordinates
     void pageDouble(Pt p);
     void startStroke(int page, Pt at);
@@ -334,8 +384,9 @@ private:
 
     void readerOpened();
     void readerClosed();
-    float sideWidth() const { return doc && settings.side ? 210.0f : 0.0f; }
-    void toggleSide();
+    float sideWidth() const { return doc && settings.side ? SIDE : 0.0f; }
+    Box viewArea() const { return { RAIL, BAR, W - RAIL - sideWidth(), H }; }     // where a document's pages go
+    void showPanel(int tab);               // opens that tab of the side panel, or closes it
     void paintSidebar(float top);
     void openEntry(int i);                 // of the contents
     void renderThumb();
@@ -355,7 +406,6 @@ private:
     void startTextSelection(int page, Pt at);
     // the characters a press takes: one, or the whole word or line after a second or third click
     std::pair<int, int> clickedSpan(int page, int at);
-    std::vector<int> wordMarked;          // highlights made by a double click, which a third click replaces
     int clicks = 0;                        // presses in quick succession at one spot: 1, 2 or 3
     DWORD clickTime = 0;
     Pt clickAt{};

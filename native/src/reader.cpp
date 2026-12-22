@@ -116,6 +116,7 @@ void Window::savePlace(const std::wstring& keyName) {
     std::string s = std::to_string(page) + " " + std::to_string(into) + " " + std::to_string(zoom) + " " +
                     (fit ? "1 " : "0 ") + std::to_string(scrollX);
     writeFileSafe(placeFile(keyName), s.data(), s.size());
+    updateRecent(docPath, currentPage() + 1);
 }
 
 void Window::restorePlace() {
@@ -136,11 +137,14 @@ void Window::restorePlace() {
 }
 
 /* ================= Sidebar ================= */
-void Window::toggleSide() {
+void Window::showPanel(int tab) {
     finishRename(true);
-    settings.side = !settings.side;
+    settings.side = !(settings.side && settings.sideTab == tab);
+    settings.sideTab = tab;
+    sideScroll = 0;
+    sidePage = -1;
     saveSettings();
-    view.left = sideWidth();
+    view = viewArea();
     if (doc && fit) setZoom(0, true);
     invalidate();
 }
@@ -156,12 +160,13 @@ void Window::openEntry(int i) {
 
 void Window::paintSidebar(float top) {
     const Theme& p = palette();
-    Box all{ 0, top, 210, H };
+    const float left = W - RAIL - SIDE;
+    Box all{ left, top, left + SIDE, H };
     fill(all, p.side);
     hit(all, nullptr, L"", IDC_ARROW);
     float start = top + 35, avail = H - start;
     wantedThumbs.clear();
-    rt->PushAxisAlignedClip({ 0, start, 209, H }, D2D1_ANTIALIAS_MODE_ALIASED);
+    rt->PushAxisAlignedClip({ left, start, left + SIDE, H }, D2D1_ANTIALIAS_MODE_ALIASED);
     auto shown = [&](const Box& b) { return b.bottom > start && b.top < H; };
     auto row = [&](Box b, std::function<void()> action, const std::wstring& tipText = L"") {
         b.top = std::max(b.top, start);
@@ -188,8 +193,8 @@ void Window::paintSidebar(float top) {
         sideScroll = clampTo(sideScroll, 0.0f, std::max(0.0f, sideContent - avail));
         for (int i = 0; i < doc->count(); i++) {
             float h = at[i + 1] - at[i] - 28, w = std::min(120.0f, h * doc->size(i).w / doc->size(i).h);
-            Box b = box((210 - w) / 2, start + at[i] - sideScroll, w, h);
-            if (!shown({ 0, b.top, 210, b.bottom + 20 })) continue;
+            Box b = box(left + (SIDE - w) / 2, start + at[i] - sideScroll, w, h);
+            if (!shown({ left, b.top, left + SIDE, b.bottom + 20 })) continue;
             auto t = thumbs.find(i);
             if (t != thumbs.end() && t->second) rt->DrawBitmap(t->second, b);
             else {
@@ -199,17 +204,17 @@ void Window::paintSidebar(float top) {
             Box ring{ b.left - 2, b.top - 2, b.right + 2, b.bottom + 2 };
             if (i == current) stroke(ring, accent, 0, 2.5f);
             else stroke(ring, inside(ring, mouse) ? p.muted : p.border);
-            label(std::to_wstring(i + 1), box(0, b.bottom + 3, 210, 18), p.muted, Align::Center, 12);
+            label(std::to_wstring(i + 1), box(left, b.bottom + 3, SIDE, 18), p.muted, Align::Center, 12);
             row({ b.left - 8, b.top - 4, b.right + 8, b.bottom + 22 }, [this, i] { goToPage(i); });
         }
     } else if (settings.sideTab == 1) {
         const auto& items = contents.items();
         sideContent = contents.rows().size() * 28.0f + 16;
         sideScroll = clampTo(sideScroll, 0.0f, std::max(0.0f, sideContent - avail));
-        if (items.empty()) label(L"This PDF has no table of contents.", box(10, start + 8, 192, 24), p.muted, Align::Left, 11);
+        if (items.empty()) label(L"This PDF has no table of contents.", box(left + 10, start + 8, 192, 24), p.muted, Align::Left, 11);
         float arrow = contents.folds() ? 16.0f : 0.0f, y = start + 8 - sideScroll;
         for (int i : contents.rows()) {
-            Box b = box(6, y, 196, 26);
+            Box b = box(left + 6, y, 196, 26);
             y += 28;
             if (!shown(b)) continue;
             if (inside(b, mouse)) fill(b, p.hover, 5);
@@ -227,21 +232,21 @@ void Window::paintSidebar(float top) {
         sideContent = 50 + marks.size() * 32.0f;
         sideScroll = clampTo(sideScroll, 0.0f, std::max(0.0f, sideContent - avail));
         float y = start + 8 - sideScroll;
-        Box add = box(10, y, 188, 28);
+        Box add = box(left + 10, y, 188, 28);
         button(add, L"Bookmark this page", SMALL, [this] { toggleMark(currentPage()); });
         y += 40;
         if (marks.empty()) {
-            label(L"No bookmarks yet. Press Ctrl+B to", box(10, y, 192, 18), p.muted, Align::Left, 11);
-            label(L"bookmark the page you are reading.", box(10, y + 18, 192, 18), p.muted, Align::Left, 11);
+            label(L"No bookmarks yet. Press Ctrl+B to", box(left + 10, y, 192, 18), p.muted, Align::Left, 11);
+            label(L"bookmark the page you are reading.", box(left + 10, y + 18, 192, 18), p.muted, Align::Left, 11);
         }
         for (size_t i = 0; i < marks.size(); i++, y += 32) {
-            if (!shown(box(0, y, 210, 28))) continue;
+            if (!shown(box(left, y, SIDE, 28))) continue;
             int page = marks[i].page;
-            Box number = box(8, y + 2, 32, 24);
+            Box number = box(left + 8, y + 2, 32, 24);
             fill(number, p.accent, 6);
             label(std::to_wstring(page + 1), number, p.onAccent, Align::Center, 11, true);
             row(number, [this, page] { goToPage(page); }, L"Go to page " + std::to_wstring(page + 1));
-            Box name = box(44, y + 1, 110, 26);
+            Box name = box(left + 44, y + 1, 110, 26);
             if (renaming == (int)i && y >= start) place(markEdit, name);
             else {
                 if (inside(name, mouse)) fill(name, p.hover, 5);
@@ -249,7 +254,7 @@ void Window::paintSidebar(float top) {
                 row(name, [this, page] { goToPage(page); }, marks[i].label);
             }
             if (y >= start) {
-                button(box(156, y + 2, 22, 24), L"✎", FLAT | SMALL, [this, i] {
+                button(box(left + 156, y + 2, 22, 24), L"✎", FLAT | SMALL, [this, i] {
                     finishRename(true);
                     if (i >= marks.size()) return;
                     makeEdit(markEdit, 0);
@@ -260,27 +265,21 @@ void Window::paintSidebar(float top) {
                     SetFocus(markEdit.hwnd);
                     SendMessageW(markEdit.hwnd, EM_SETSEL, 0, -1);
                 }, L"Rename");
-                button(box(180, y + 2, 22, 24), L"✕", FLAT | SMALL | DANGER, [this, page] { toggleMark(page); }, L"Remove bookmark");
+                button(box(left + 180, y + 2, 22, 24), L"✕", FLAT | SMALL | DANGER, [this, page] { toggleMark(page); }, L"Remove bookmark");
             }
         }
     }
-    scrollbar({ 197, start, 209, H }, sideContent, avail, sideScroll);
+    scrollbar({ left + 197, start, left + 209, H }, sideContent, avail, sideScroll);
     rt->PopAxisAlignedClip();
 
-    // drawn last so scrolled rows never cover the tabs
-    Box tabs{ 0, top, 209, start - 1 };
-    fill(tabs, p.side);
-    hit(tabs, nullptr, L"", IDC_ARROW);
+    // drawn last so scrolled rows never cover the title
+    Box title{ left, top, left + SIDE, start - 1 };
+    fill(title, p.side);
+    hit(title, nullptr, L"", IDC_ARROW);
     static const wchar_t* names[] = { L"Pages", L"Contents", L"Bookmarks" };
-    for (int t = 0; t < 3; t++) {
-        Box b = box(t * 69.6f, top, 69.6f, 34);
-        bool on = settings.sideTab == t;
-        label(names[t], b, on ? p.text : p.muted, Align::Center, 11.5f, on);
-        if (on) fill({ b.left + 4, b.bottom - 2, b.right - 4, b.bottom }, accent);
-        hit(b, [this, t](Pt) { finishRename(true); settings.sideTab = t; sideScroll = 0; sidePage = -1; saveSettings(); invalidate(); });
-    }
-    fill({ 0, start - 1, 209, start }, p.border);
-    fill({ 209, top, 210, H }, p.border);
+    label(names[settings.sideTab], title, p.text, Align::Center, 12.5f, true);
+    fill({ left, start - 1, left + SIDE, start }, p.border);
+    fill({ left, top, left + 1, H }, p.border);
 }
 
 void Window::renderThumb() {
@@ -384,7 +383,7 @@ void Window::showHit() {
 
 void Window::paintFindBar(float top) {
     const Theme& p = palette();
-    Box bar = box(W - 410, top + 8, 390, 44);
+    Box bar = box(view.right - 406, top + 8, 390, 44);
     fill(bar, p.bar, 10);
     stroke(bar, p.border, 10);
     hit(bar, nullptr, L"", IDC_ARROW);
@@ -500,18 +499,18 @@ bool Window::hasText(int page) {
 }
 
 void Window::toggleMarking() {
-    marking = !marking;
-    // text that is already selected is highlighted straight away
-    if (marking && hasTextSelection()) highlightSelection();
-    invalidate();
+    // text that is already selected is highlighted straight away (before the tool change drops the selection)
+    if (tool != Tool::Highlight && hasTextSelection()) highlightSelection();
+    setTool(tool == Tool::Highlight ? Tool::Select : Tool::Highlight);
 }
 
-// one rounded bar over each selected line, stored like a highlighter stroke so saving and undo work the same
-void Window::highlightSelection() {
-    if (!doc || !hasTextSelection()) return;
+bool Window::overText(int page, Pt at) { return doc->charAt(page, at.x, at.y, 14) >= 0; }
+
+std::vector<std::pair<int, Rect>> Window::selectedLines() {
+    std::vector<std::pair<int, Rect>> out;
+    if (!doc || !hasTextSelection()) return out;
     TextPos a = selA, z = selB;
     if (before(z, a)) std::swap(a, z);
-    bool any = false;
     for (int page = a.page; page <= z.page; page++) {
         int start, count;
         if (!selectedSpan(*doc, a, z, page, start, count)) continue;
@@ -529,41 +528,98 @@ void Window::highlightSelection() {
             }
             lines.push_back(r);
         }
-        for (auto& l : lines) {
-            Obj o;
-            o.kind = Kind::Draw;
-            o.page = page;
-            o.highlight = true;
-            o.color = settings.highlight.color;
-            o.width = l.y1 - l.y0;
-            float middle = (l.y0 + l.y1) / 2, inset = std::min(o.width * 0.35f, (l.x1 - l.x0) / 2 - 0.25f);
-            o.points = { { l.x0 + inset, middle }, { l.x1 - inset, middle } };
-            addStroke(std::move(o));
-            any = true;
-        }
+        for (auto& l : lines) out.push_back({ page, l });
     }
-    selA = selB = {};
-    if (any) commit();
+    return out;
+}
+
+// the rounded ends reach past the points of a bar, so these are set in from what it has to cover
+static float markInset(float width, float length) { return std::min(width * 0.35f, length / 2 - 0.25f); }
+
+// a highlight that runs straight along a line, and what it covers
+static bool markSpan(const Obj& o, float& x0, float& x1, float& middle) {
+    if (o.kind != Kind::Draw || !o.highlight || o.points.size() != 2) return false;
+    auto p = placedPoints(o);
+    if (std::abs(p[0].y - p[1].y) > 0.5f) return false;
+    float pad = drawnWidth(o) * 0.35f;
+    x0 = std::min(p[0].x, p[1].x) - pad;
+    x1 = std::max(p[0].x, p[1].x) + pad;
+    middle = p[0].y;
+    return true;
+}
+
+static bool sameLine(float middle, const Rect& l) { return std::abs(middle - (l.y0 + l.y1) / 2) < (l.y1 - l.y0) / 2; }
+
+// stored like a highlighter stroke, so saving and undo work the same
+void Window::addMark(int page, float x0, float x1, float middle, float width, uint32_t color) {
+    Obj o;
+    o.kind = Kind::Draw;
+    o.page = page;
+    o.highlight = true;
+    o.color = color;
+    o.width = width;
+    float inset = markInset(width, x1 - x0);
+    o.points = { { x0 + inset, middle }, { x1 - inset, middle } };
+    addStroke(std::move(o));
+}
+
+std::optional<uint32_t> Window::markedColor(const std::vector<std::pair<int, Rect>>& lines) const {
+    std::optional<uint32_t> color;
+    for (auto& [page, l] : lines) {
+        float slack = (l.y1 - l.y0) / 2;
+        auto covering = std::find_if(objects.rbegin(), objects.rend(), [&, page = page, &l = l](const Obj& o) {
+            float x0, x1, middle;
+            return o.page == page && markSpan(o, x0, x1, middle) && sameLine(middle, l) && x0 <= l.x0 + slack && x1 >= l.x1 - slack;
+        });
+        if (covering == objects.rend() || (color && *color != covering->color)) return {};
+        color = covering->color;
+    }
+    return color;
+}
+
+// takes these lines out of the highlights on them; what reaches beyond stays
+void Window::cutMarks(const std::vector<std::pair<int, Rect>>& lines) {
+    for (auto& [page, l] : lines) {
+        float height = l.y1 - l.y0;
+        struct Piece { float x0, x1, middle, width; uint32_t color; };
+        std::vector<Piece> left;
+        std::erase_if(objects, [&, page = page, &l = l](const Obj& o) {
+            float x0, x1, middle;
+            if (o.page != page || !markSpan(o, x0, x1, middle) || !sameLine(middle, l)) return false;
+            if (std::min(x1, l.x1) - std::max(x0, l.x0) < height * 0.25f) return false;
+            if (l.x0 - x0 > height * 0.5f) left.push_back({ x0, l.x0, middle, drawnWidth(o), o.color });
+            if (x1 - l.x1 > height * 0.5f) left.push_back({ l.x1, x1, middle, drawnWidth(o), o.color });
+            return true;
+        });
+        for (auto& piece : left) addMark(page, piece.x0, piece.x1, piece.middle, piece.width, piece.color);
+    }
+    if (!byId(selected)) selected = 0;
+}
+
+void Window::highlightSelection(bool toggle) {
+    auto lines = selectedLines();
+    if (lines.empty()) return;
+    const uint32_t color = settings.highlight.color;
+    bool same = markedColor(lines) == color;
+    if (!toggle) selA = selB = {};
+    // never one highlight on top of another: the old one gives way to the new colour
+    if (!same || toggle) {
+        cutMarks(lines);
+        if (!same)
+            for (auto& [page, l] : lines) addMark(page, l.x0, l.x1, (l.y0 + l.y1) / 2, l.y1 - l.y0, color);
+        commit();
+    }
     invalidate();
 }
 
-void Window::readPress(int page, Pt at) {
-    // scanned pages have no text to follow, so the highlighter is drawn by hand there
-    if (marking && !hasText(page)) return startStroke(page, at);
+void Window::markPress(int page, Pt at) {
+    // away from text, as on a scanned page, the highlighter is drawn by hand
+    if (!overText(page, at)) return startStroke(page, at);
     startTextSelection(page, at);
-    if (!marking) return;
     auto follow = drag.up;
     drag.up = [this, follow, page, at](Pt p) {
         if (!doc) return;
-        if (hasTextSelection()) {
-            // the third click's line takes the place of the second click's word
-            if (clicks == 3) for (int id : wordMarked) removeObject(id);
-            size_t had = objects.size();
-            highlightSelection();
-            wordMarked.clear();
-            if (clicks == 2) for (size_t i = had; i < objects.size(); i++) wordMarked.push_back(objects[i].id);
-            return;
-        }
+        if (hasTextSelection()) return highlightSelection();
         int id = objectAt(page, at, true);
         Obj* o = byId(id);
         if (!o || !o->highlight) return follow(p);

@@ -21,13 +21,18 @@ Output is in `native/build/`: `pdfdesk.exe` and `pdfium.dll` must stay together.
 | File | Contents |
 |---|---|
 | `src/util`, `src/model`, `src/pdf` | files and images, the added objects, everything that calls PDFium |
-| `src/window.cpp`, `src/toolbar.cpp` | window and input; toolbars and menus |
+| `src/window.cpp`, `src/toolbar.cpp` | window and input; the top bar and its menu |
+| `src/rails.cpp`, `src/stylebar.cpp`, `src/icons.cpp`, `src/colorpicker.cpp` | the tool and navigation rails, the options of a tool, the button icons, the colour picker |
 | `src/editor.cpp` | pages, tools, text editing, saving |
-| `src/reader.cpp` | sidebar, find, selection, links, printing |
+| `src/reader.cpp` | side panel, find, selection, links, printing |
+| `src/home.cpp`, `src/recent.cpp` | the home screen and the list of recent files |
 | `src/signatures.cpp`, `src/merge.cpp` | signatures and the merge screen |
 | `src/theme.cpp` | themes, the font, paper texture, pencil, the theme chooser |
 | `src/session.cpp`, `src/main.cpp` | autosave and recovery, startup |
 | `tests/` | headless tests of the PDF core |
+
+A document has its tools on the left and its pages, contents, bookmarks, page number and zoom on the right.
+There is no separate edit mode: the selection tool reads (selects text, follows links) and moves what was added.
 
 The **Aa** button picks one of four themes: Paper, Pencil, Night paper or Black.
 Themes only change what is on screen: saved and printed PDFs keep their own colours and smooth lines.
