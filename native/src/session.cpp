@@ -33,6 +33,7 @@ void Window::autosave() {
     }
     w.value(nextId);
     w.value(zoom); w.value(fit); w.value(scrollX); w.value(scrollY);
+    w.str(markKey);
     if (!writeFileSafe(base + L".edits", w.data.data(), w.data.size())) toast(L"Could not autosave your changes", true);
 }
 
@@ -50,7 +51,7 @@ void Window::restoreSession(const std::wstring& file) {
     std::wstring base = file.substr(0, file.size() - 6);       // without ".edits"
     if (!readFile(file, data) || !readFile(base + L".pdf", *copy)) return toast(L"Unsaved edits were found but could not be read", true);
     struct State {
-        std::wstring path, name;
+        std::wstring path, name, markKey;
         bool neverSaved, fit;
         std::vector<Obj> objects, saved;
         Assets assets;
@@ -76,6 +77,7 @@ void Window::restoreSession(const std::wstring& file) {
     s->nextId = r.value<int>();
     s->zoom = r.value<float>(); s->fit = r.value<bool>(); s->x = r.value<float>(); s->y = r.value<float>();
     if (!r.ok) return toast(L"Unsaved edits were found but are damaged", true);
+    s->markKey = r.str();              // absent from older autosaves
     std::wstring id = fileName(base);
     loading = true;
     loadWithPassword(copy, s->name, "", [this, s, id](std::unique_ptr<Document> d) {
@@ -90,6 +92,12 @@ void Window::restoreSession(const std::wstring& file) {
         assets = std::move(s->assets);
         nextId = std::max(1, s->nextId);
         neverSaved = s->neverSaved;
+        // the copy is not byte for byte the file it came from: its bookmarks go by that one
+        if (!s->markKey.empty()) {
+            markKey = s->markKey;
+            marks.clear();
+            loadMarks();
+        }
         fit = s->fit;
         zoom = fit ? fitZoom() : clampTo(s->zoom, 0.25f, 4.0f);
         scrollX = s->x;

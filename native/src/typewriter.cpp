@@ -1,5 +1,6 @@
 // What has been typed and what a key does. It is kept in the data folder as it is written.
 #include "typewriter.h"
+#include "typewriter_download.h"
 #include "app.h"
 #include <cwctype>
 
@@ -30,6 +31,8 @@ std::wstring assetFolder() {
 
 using namespace tw;
 
+constexpr float MINIMAL_W = 260;        // a short line, about 20 letters, so it stays in the light; sheet units
+
 static std::wstring keptFile() { return dataDir() + L"\\typewriter.txt"; }
 
 // the file: a line of switches, then the text
@@ -39,7 +42,7 @@ Typewriter::Typewriter() {
     std::string all(data.begin(), data.end());
     size_t end = all.find('\n');
     if (end == std::string::npos) return;
-    bool* switches[] = { &ambient, &zoomed, &muted, &literata, &active };
+    bool* switches[] = { &ambient, &zoomed, &muted, &literata, &active, &classic };
     for (size_t i = 0; i < std::size(switches) && i < end; i++) *switches[i] = all[i] == '1';
     text = wide(all.substr(end + 1));
 }
@@ -51,7 +54,7 @@ Typewriter& Typewriter::shared() {
 
 void Typewriter::save() const {
     std::string all;
-    for (bool on : { ambient, zoomed, muted, literata, active }) all += on ? '1' : '0';
+    for (bool on : { ambient, zoomed, muted, literata, active, classic }) all += on ? '1' : '0';
     all += '\n' + utf8(text);
     writeFileSafe(keptFile(), all.data(), all.size());
 }
@@ -61,16 +64,26 @@ void Typewriter::clear() {
     rang = false;
 }
 
+bool Typewriter::showsClassic() const { return classic && classicInstalled(); }
+
+float Typewriter::lineWidth() const { return showsClassic() ? TEXT_W : MINIMAL_W; }
+
 IDWriteTextFormat* Typewriter::format() const {
-    static IDWriteTextFormat* formats[2]{};
-    IDWriteTextFormat*& f = formats[literata];
+    static IDWriteTextFormat* formats[3]{};
+    const int kind = literata ? 0 : showsClassic() ? 1 : 2;
+    IDWriteTextFormat*& f = formats[kind];
     if (!f) {
-        writeFactory()->CreateTextFormat(literata ? UI_FONT : L"Courier Prime", uiCollection(), DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, literata ? 22.0f : 21.0f, L"", &f);
+        const wchar_t* names[] = { UI_FONT, L"Courier Prime", L"Special Elite" };
+        writeFactory()->CreateTextFormat(names[kind], uiCollection(), DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kind == 0 ? 22.0f : 21.0f, L"", &f);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     return f;
+}
+
+bool Typewriter::paint(ID2D1RenderTarget* target, float width, float height) {
+    return showsClassic() ? paintClassic(target, width, height) : paintMinimal(target, width, height);
 }
 
 float Typewriter::widthOf(const std::wstring& s) const {
@@ -81,7 +94,7 @@ float Typewriter::widthOf(const std::wstring& s) const {
     return m.widthIncludingTrailingWhitespace;
 }
 
-std::vector<std::wstring> Typewriter::wrap(const std::wstring& paragraph) const {
+std::vector<std::wstring> Typewriter::wrap(const std::wstring& paragraph, float width) const {
     std::vector<std::wstring> out;
     std::wstring line;
     for (size_t at = 0; at < paragraph.size();) {
@@ -89,15 +102,15 @@ std::vector<std::wstring> Typewriter::wrap(const std::wstring& paragraph) const 
         while (end < paragraph.size() && !iswspace(paragraph[end])) end++;
         size_t wordEnd = end;
         while (end < paragraph.size() && iswspace(paragraph[end])) end++;
-        if (!line.empty() && widthOf(line + paragraph.substr(at, wordEnd - at)) > TEXT_W) {
+        if (!line.empty() && widthOf(line + paragraph.substr(at, wordEnd - at)) > width) {
             out.push_back(line);
             line.clear();
         }
         line += paragraph.substr(at, end - at);
         at = end;
-        while (line.size() > 1 && !iswspace(line.back()) && widthOf(line) > TEXT_W) {    // a word longer than a line
+        while (line.size() > 1 && !iswspace(line.back()) && widthOf(line) > width) {    // a word longer than a line
             size_t n = line.size() - 1;
-            while (n > 1 && widthOf(line.substr(0, n)) > TEXT_W) n--;
+            while (n > 1 && widthOf(line.substr(0, n)) > width) n--;
             out.push_back(line.substr(0, n));
             line.erase(0, n);
         }
@@ -106,16 +119,19 @@ std::vector<std::wstring> Typewriter::wrap(const std::wstring& paragraph) const 
     return out;
 }
 
-std::vector<Line> Typewriter::lines() {
+std::vector<Line> Typewriter::lines() { return linesWithin(lineWidth()); }
+std::vector<Line> Typewriter::pageLines() { return linesWithin(TEXT_W); }
+
+std::vector<Line> Typewriter::linesWithin(float width) {
     std::vector<Line> out;
     for (size_t from = 0;;) {
         size_t to = text.find(L'\n', from);
         std::wstring paragraph = text.substr(from, to == std::wstring::npos ? std::wstring::npos : to - from);
-        std::wstring keyName = (literata ? L"L" : L"C") + paragraph;
+        std::wstring keyName = std::to_wstring((int)width) + (literata ? L"L" : showsClassic() ? L"C" : L"S") + paragraph;
         auto found = wrapped.find(keyName);
         if (found == wrapped.end()) {
             if (wrapped.size() > 4000) wrapped.clear();
-            found = wrapped.emplace(keyName, wrap(paragraph)).first;
+            found = wrapped.emplace(keyName, wrap(paragraph, width)).first;
         }
         size_t start = from;
         for (const std::wstring& line : found->second) {
@@ -158,7 +174,7 @@ void Typewriter::type(wchar_t c) {
         }
     }
     // the bell warns, as the margin bell does, once a line is nearly full
-    bool full = widthOf(lines().back().text) > TEXT_W * .85f;
+    bool full = widthOf(lines().back().text) > lineWidth() * .85f;
     if (full && !rang) if (auto* s = audible()) s->bell();
     rang = full;
 }

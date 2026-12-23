@@ -11,4 +11,5 @@ https://freesound.org/people/_stubb/sounds/406243/
 The pictures were rendered for this app. Their materials and room light are public domain (CC0),
 from ambientcg.com and polyhaven.com.
 
-The typewriter font is Courier Prime and the other is Literata, both under the SIL Open Font License.
+The classic typewriter's font is Courier Prime and the other choice is Literata, both under the SIL Open Font
+License. The minimal typewriter's font is Special Elite, under the Apache License 2.0.

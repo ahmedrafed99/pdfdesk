@@ -62,7 +62,8 @@ void Window::paintMainRow() {
     addRight(L"⋯", FLAT | (menuOpen ? ACTIVE : 0), [this] { menuOpen = true; }, L"Print, merge, close", 36);
     addRight(L"Aa", FLAT | (looksOpen ? ACTIVE : 0), [this] { looksOpen = true; }, L"Theme", 36);
     r -= 6;
-    addRight(L"Save PDF", dirty() ? PRIMARY : 0, [this] { save(); }, L"Save a copy (Ctrl+S)");
+    addRight(L"Save", dirty() ? PRIMARY : 0, [this] { save(); }, L"Save, still editable (Ctrl+S)");
+    addRight(L"Save engraved", 0, [this] { save(true); }, L"A copy to send: nothing can be moved or removed (Ctrl+Shift+S)");
     r -= 6;
     iconRight(Icon::Find, FLAT | (findOpen ? ACTIVE : 0), [this] { findOpen ? closeFind() : openFind(); }, L"Find (Ctrl+F)");
     iconRight(Icon::Redo, FLAT | (redoStack.empty() ? DISABLED : 0), [this] { undo(true); }, L"Redo (Ctrl+Y)");

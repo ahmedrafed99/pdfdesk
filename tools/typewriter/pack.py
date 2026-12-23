@@ -9,7 +9,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "native/build/typewriter-work"
 OUT = WORK / "out"
-RES = ROOT / "native/res/typewriter"
+RES = ROOT / "native/res/typewriter"                  # goes with the app
+CLASSIC = ROOT / "native/res/typewriter-classic"       # downloaded: run make_addon.py after
 HEADER = ROOT / "native/src/typewriter_layout.h"
 
 DESK = 2.6   # as in scene.py and typewriter_scene.cpp
@@ -68,7 +69,7 @@ def pressed_keys(keys):
         shape(ImageDraw.Draw(mask), (1, 1, mask.width - 2, mask.height - 2))
         patch = pressed.crop(box)
         patch.putalpha(mask.filter(ImageFilter.GaussianBlur(0.8)))
-        patch.save(keep(RES / "open/down" / f"{n}.png"), optimize=True)
+        patch.save(keep(CLASSIC / "open/down" / f"{n}.png"), optimize=True)
         rects.append((name, box[0] / w, box[1] / h, (box[2] - box[0]) / w, (box[3] - box[1]) / h))
     return rects
 
@@ -111,21 +112,21 @@ def header(opened, closed, rects):
 def main():
     opened, closed = layout("open"), layout("close")
     for name in ("machine", "clips", "guide", "keys"):
-        picture(OUT / "open" / f"{name}.png", RES / "open" / f"{name}.png")
-    picture(OUT / "open/carriage.png", RES / "open/carriage.png", brighten=1.15)
-    shutil.copy(OUT / "open/desk.jpg", keep(RES / "open/desk.jpg"))
+        picture(OUT / "open" / f"{name}.png", CLASSIC / "open" / f"{name}.png")
+    picture(OUT / "open/carriage.png", CLASSIC / "open/carriage.png", brighten=1.15)
+    shutil.copy(OUT / "open/desk.jpg", keep(CLASSIC / "open/desk.jpg"))
     for name in ("carriage", "clips", "guide", "machine"):
-        picture(OUT / "close" / f"{name}.png", RES / "close" / f"{name}.png", quantize=False)   # banding shows this close
-    shutil.copy(OUT / "close/back.jpg", keep(RES / "close/back.jpg"))
+        picture(OUT / "close" / f"{name}.png", CLASSIC / "close" / f"{name}.png", quantize=False)   # banding shows this close
+    shutil.copy(OUT / "close/back.jpg", keep(CLASSIC / "close/back.jpg"))
     for bar in range(len(closed["sprites"])):
         for frame in range(len(closed["sprites"][bar])):
-            picture(OUT / "close/bar" / f"{bar}-{frame}.png", RES / "close/bar" / f"{bar}-{frame}.png")
-    picture(OUT / "open/typebar.png", RES / "typebar.png", brighten=1.25, quantize=False)
+            picture(OUT / "close/bar" / f"{bar}-{frame}.png", CLASSIC / "close/bar" / f"{bar}-{frame}.png")
+    picture(OUT / "open/typebar.png", CLASSIC / "typebar.png", brighten=1.25, quantize=False)
     paper()
     for wav in (OUT / "sound").glob("*.wav"):
         shutil.copy(wav, keep(RES / "sound" / wav.name))
     header(opened, closed, pressed_keys(opened["keys"]))
-    total = sum(f.stat().st_size for f in RES.rglob("*") if f.is_file())
-    print(f"{total / 1e6:.1f} MB in {RES}")
+    for folder in (RES, CLASSIC):
+        print(f"{sum(f.stat().st_size for f in folder.rglob('*') if f.is_file()) / 1e6:.1f} MB in {folder}")
 
 main()

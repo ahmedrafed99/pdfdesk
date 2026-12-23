@@ -104,7 +104,7 @@ int wmain() {
     }
 
     Bytes out;
-    check("saves edits", buildPdf(*d, objects, assets, out, error));
+    check("saves edits", buildPdf(*d, objects, assets, out, error, true));
     auto saved = open(out);
     check("saved text is real text", saved && has(*saved, 0, L"Added café €5") && has(*saved, 0, L"second line"));
     check("original text kept", saved && has(*saved, 0, L"Sample page 1"));
@@ -125,11 +125,41 @@ int wmain() {
         for (int y = 402; y < 420; y++) ink = ink || pixel(*saved, 0, x, y) != 0xFFFFFF;
     check("non-Latin text is drawn", ink);
 
+    auto holds = [](const Bytes& file, const char* what) {
+        return std::search(file.begin(), file.end(), what, what + strlen(what)) != file.end();
+    };
+    check("an engraved copy has nothing to lift", saved && !holds(out, "PDFDeskMark"));
+
+    // saved the ordinary way, everything can be taken out again after reopening
+    check("saves editable edits", buildPdf(*d, objects, assets, out, error));
+    saved = open(out);
+    check("which other readers see", saved && pixel(*saved, 1, 125, 225) == 0x00FF00 && pixel(*saved, 0, 250, 510) != 0xFFFFFF);
+    bool typed = false;
+    for (int x = 80; saved && x < 140 && !typed; x++)
+        for (int y = 300; y < 320; y++) typed = typed || pixel(*saved, 0, x, y) != 0xFFFFFF;
+    check("text included", typed);
+    auto again = open(out);
+    const std::string key = again ? again->key() : "";
+    Assets kept;
+    auto lifted = again ? again->liftMarks(kept) : std::vector<Obj>();
+    check("everything can be edited after reopening", lifted == objects);
+    check("pictures come back whole",kept.size() == 2 && kept[1].file == png && kept[2].file == jpg);
+    check("and are no longer part of the page", again && pixel(*again, 0, 250, 510) == 0xFFFFFF);
+    check("the rest of the page stays", again && has(*again, 0, L"Sample page 1") && again->key() == key);
+    check("nothing is lifted twice", again && open(again->bytes())->liftMarks(kept).empty());
+    Bytes resaved;
+    check("saves the lifted things again", again && buildPdf(*again, lifted, kept, resaved, error)
+          && open(resaved)->liftMarks(kept).size() == objects.size());
+    check("without piling up", again && resaved.size() < out.size() * 3 / 2);
+    check("and an engraved copy of them holds no trace of the marks",
+          again && buildPdf(*again, lifted, kept, resaved, error, true) && !holds(resaved, "PDFDeskMark"));
+
     auto secret = open(locked, "secret");
     check("saves edits into a protected file", secret && buildPdf(*secret, objects, assets, out, error));
     check("which stays protected", !Document::open(out, "", need, error) && need);
     auto reopened = open(out, "secret");
-    check("and opens with the same password", reopened && has(*reopened, 0, L"Added caf"));
+    check("and opens with the same password", reopened && has(*reopened, 0, L"Sample page 1"));
+    check("everything lifts from a protected file", reopened && reopened->liftMarks(kept).size() == objects.size());
 
     check("merges", mergePdfs({ { &plain, "", 0 }, { &restricted, "", 90 }, { &locked, "secret", 0 } }, out, error));
     auto merged = open(out);

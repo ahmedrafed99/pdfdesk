@@ -35,6 +35,10 @@ public:
     ~Document();
 
     const Bytes& bytes() const { return data; }
+    // the hash of the file as it was opened, which bookmarks and the reading place go by
+    const std::string& key() const { return opened; }
+    // takes what PDF Desk saved as editable out of the document again; pictures join the assets
+    std::vector<Obj> liftMarks(Assets& assets);
     const std::string& password() const { return pass; }
     int count() const { return (int)sizes.size(); }
     PageSize size(int i) const { return sizes[i]; }
@@ -70,7 +74,7 @@ public:
 private:
     Document() = default;
     Bytes data;
-    std::string pass;
+    std::string pass, opened;
     FPDF_DOCUMENT doc = nullptr;
     FPDF_FORMHANDLE form = nullptr;
     FPDF_FORMFILLINFO formInfo{};
@@ -78,12 +82,16 @@ private:
     std::list<Page> loaded;     // most recently used first
     std::map<int, std::vector<Rect>> pictureCache;
     void close(Page& p);
+    bool load();                // from data
+    void unload();
 };
 
 void initPdfium();
 
-// the document with the objects drawn into it; keeps the original's password protection
-bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& assets, Bytes& out, std::wstring& error);
+// the document with the objects added to it; keeps the original's password protection. Engraved: they become
+// part of the pages. Otherwise PDF Desk can lift them out and change them again
+bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& assets, Bytes& out, std::wstring& error,
+              bool engraved = false);
 
 struct MergeInput {
     const Bytes* bytes;

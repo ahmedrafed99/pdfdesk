@@ -25,24 +25,7 @@ void Window::leaveTyping() {
 void Window::paintTyping() {
     Typewriter& t = Typewriter::shared();
     if (t.paint(rt, W, H)) invalidate();        // the next frame, at the screen's own pace
-
-    float x = W - 12;
-    auto add = [&](const std::wstring& text, std::function<void()> action, const std::wstring& tipText) {
-        float w = measure(text, 13) + 22;
-        x -= w;
-        button(box(x, 12, w, 30), text, 0, [this, action = std::move(action)] { action(); Typewriter::shared().save(); invalidate(); }, tipText);
-        x -= 6;
-    };
-    bool armed = armedKey == L"sheet";
-    add(armed ? L"Press again to discard" : L"New sheet", [this] {
-        if (Typewriter::shared().empty() || confirmTwice(L"sheet")) Typewriter::shared().clear();
-    }, L"Take out this sheet and start a new one");
-    add(L"Save as PDF", [this] { saveTyped(); }, L"Ctrl+S");
-    add(t.literata ? L"Font: Literata" : L"Font: typewriter", [] { auto& s = Typewriter::shared(); s.literata = !s.literata; }, L"");
-    add(t.zoomed ? L"View: zoomed" : L"View: standard", [] { auto& s = Typewriter::shared(); s.zoomed = !s.zoomed; }, L"");
-    add(t.ambient ? L"Light: ambient" : L"Light: focused", [] { auto& s = Typewriter::shared(); s.ambient = !s.ambient; }, L"");
-    add(t.muted ? L"Sound: off" : L"Sound: on", [] { auto& s = Typewriter::shared(); s.muted = !s.muted; }, L"");
-    button(box(12, 12, measure(L"← Back", 13) + 22, 30), L"← Back", 0, [this] { setMode(Mode::Home); }, L"Esc");
+    paintTypingControls();
 }
 
 // true if the key was dealt with; characters arrive separately
@@ -50,7 +33,7 @@ bool Window::typingKey(WPARAM vk) {
     Typewriter& t = Typewriter::shared();
     bool ctrl = GetKeyState(VK_CONTROL) < 0;
     if (vk == VK_ESCAPE) {
-        if (t.zoomed) { t.zoomed = false; t.save(); }
+        if (t.zoomed && t.showsClassic()) { t.zoomed = false; t.save(); }
         else if (fullscreen) toggleFullscreen();
         else setMode(Mode::Home);
     } else if (ctrl && vk == 'S') saveTyped();
@@ -60,9 +43,18 @@ bool Window::typingKey(WPARAM vk) {
     return true;
 }
 
+// the controls step aside until the mouse moves again
+void Window::quieten() {
+    if (quietSince > 0) return;
+    quietSince = tw::now();
+    tipVisible = false;
+    KillTimer(hwnd, TIMER_TIP);
+}
+
 void Window::typed(wchar_t c) {
     if (c != 8 && c != L'\r' && (c < 32 || c == 127)) return;
     Typewriter::shared().type(c);
+    quieten();
     SetTimer(hwnd, TIMER_TYPED, 500, nullptr);
     invalidate();
 }
@@ -72,7 +64,7 @@ void Window::saveTyped() {
     Typewriter& t = Typewriter::shared();
     if (t.empty()) return toast(L"Type something first", true);
     t.save();
-    std::vector<tw::Line> lines = t.lines();
+    std::vector<tw::Line> lines = t.pageLines();
     const size_t perPage = (size_t)((SHEET.h - 2 * MARGIN_Y) / (TEXT_SIZE * LINE));
     const int pages = (int)((lines.size() + perPage - 1) / perPage);
 

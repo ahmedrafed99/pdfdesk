@@ -1,4 +1,4 @@
-#include "pdf.h"
+#include "pdf_internal.h"
 #include <cmath>
 
 void initPdfium() {
@@ -25,14 +25,12 @@ std::unique_ptr<Document> Document::open(Bytes bytes, const std::string& passwor
     std::unique_ptr<Document> d(new Document());
     d->data = std::move(bytes);
     d->pass = password;
-    d->doc = FPDF_LoadMemDocument64(d->data.data(), d->data.size(), password.empty() ? nullptr : password.c_str());
-    if (!d->doc) {
+    if (!d->load()) {
         needPassword = FPDF_GetLastError() == FPDF_ERR_PASSWORD;
         error = loadError();
         return nullptr;
     }
-    d->formInfo.version = 2;
-    d->form = FPDFDOC_InitFormFillEnvironment(d->doc, &d->formInfo);
+    d->opened = sha256Hex(d->data);
     int n = FPDF_GetPageCount(d->doc);
     if (n <= 0) { error = L"it has no pages"; return nullptr; }
     d->sizes.resize(n);
@@ -43,11 +41,23 @@ std::unique_ptr<Document> Document::open(Bytes bytes, const std::string& passwor
     return d;
 }
 
-Document::~Document() {
-    for (auto& p : loaded) close(p);
+bool Document::load() {
+    doc = FPDF_LoadMemDocument64(data.data(), data.size(), pass.empty() ? nullptr : pass.c_str());
+    if (!doc) return false;
+    formInfo.version = 2;
+    form = FPDFDOC_InitFormFillEnvironment(doc, &formInfo);
+    return true;
+}
+
+void Document::unload() {
+    trim(0);
     if (form) FPDFDOC_ExitFormFillEnvironment(form);
     if (doc) FPDF_CloseDocument(doc);
+    form = nullptr;
+    doc = nullptr;
 }
+
+Document::~Document() { unload(); }
 
 float Document::widest() const {
     float w = 1;
@@ -334,15 +344,6 @@ struct Sink : FPDF_FILEWRITE {
     }
 };
 
-bool save(FPDF_DOCUMENT doc, Bytes& out) {
-    out.clear();
-    Sink sink;
-    sink.version = 1;
-    sink.WriteBlock = &Sink::write;
-    sink.out = &out;
-    return FPDF_SaveAsCopy(doc, &sink, FPDF_NO_INCREMENTAL) != 0 && !out.empty();
-}
-
 // the PDF standard fonts only cover the Windows Western set
 bool encodable(const std::wstring& s) {
     if (s.empty()) return true;
@@ -352,13 +353,10 @@ bool encodable(const std::wstring& s) {
     return !replaced;
 }
 
-// matrix from "view space, y up" to PDF user space
-struct Placement { double a, b, c, d, e, f; };
-
-bool addImage(FPDF_DOCUMENT doc, FPDF_PAGE page, const Placement& m, const Image* pixels, const Bytes* jpeg,
-              float x, float y, float w, float h) {
+FPDF_PAGEOBJECT imageObject(FPDF_DOCUMENT doc, const Placement& m, const Image* pixels, const Bytes* jpeg,
+                            float x, float y, float w, float h) {
     FPDF_PAGEOBJECT object = FPDFPageObj_NewImageObj(doc);
-    if (!object) return false;
+    if (!object) return nullptr;
     bool ok = false;
     if (jpeg) {
         struct Source { const Bytes* data; } source{ jpeg };
@@ -380,16 +378,87 @@ bool addImage(FPDF_DOCUMENT doc, FPDF_PAGE page, const Placement& m, const Image
             FPDFBitmap_Destroy(bitmap);
         }
     }
-    if (!ok) { FPDFPageObj_Destroy(object); return false; }
+    if (!ok) { FPDFPageObj_Destroy(object); return nullptr; }
     FPDFPageObj_Transform(object, w, 0, 0, h, x, y);
     FPDFPageObj_Transform(object, m.a, m.b, m.c, m.d, m.e, m.f);
-    FPDFPage_InsertObject(page, object);
+    return object;
+}
+
+}
+
+bool saveCopy(FPDF_DOCUMENT doc, Bytes& out) {
+    out.clear();
+    Sink sink;
+    sink.version = 1;
+    sink.WriteBlock = &Sink::write;
+    sink.out = &out;
+    return FPDF_SaveAsCopy(doc, &sink, FPDF_NO_INCREMENTAL) != 0 && !out.empty();
+}
+
+Placement placementOf(Document& d, int page) {
+    float H = d.size(page).h;
+    double ox, oy, ax, ay, bx, by;
+    d.toPdf(page, 0, H, ox, oy);
+    d.toPdf(page, 100, H, ax, ay);
+    d.toPdf(page, 0, H - 100, bx, by);
+    return { (ax - ox) / 100, (ay - oy) / 100, (bx - ox) / 100, (by - oy) / 100, ox, oy };
+}
+
+// the page objects that draw one addition; false if they could not be made
+static bool contentOf(FPDF_DOCUMENT doc, std::map<std::string, FPDF_FONT>& fonts, const Placement& m, float H,
+                      const Obj& o, const Assets& assets, std::vector<FPDF_PAGEOBJECT>& out) {
+    auto put = [&](FPDF_PAGEOBJECT object) {
+        if (object) out.push_back(object);
+        return object != nullptr;
+    };
+    if (o.kind == Kind::Image) {
+        auto it = assets.find(o.asset);
+        if (it == assets.end()) return true;
+        const Bytes& file = it->second.file;
+        if (isJpeg(file)) return put(imageObject(doc, m, nullptr, &file, o.x, H - o.y - o.h, o.w, o.h));
+        Image pixels;
+        return decodeImage(file, pixels, 6000) && put(imageObject(doc, m, &pixels, nullptr, o.x, H - o.y - o.h, o.w, o.h));
+    }
+    if (o.kind == Kind::Draw) {
+        if (FPDF_PAGEOBJECT path = drawingObject(m, H, o)) put(path);
+        return true;
+    }
+    std::wstring text;
+    for (wchar_t c : o.text) {
+        if (c == L'\t') text += L"    ";
+        else if (c != L'\r') text += c == 0x00A0 ? L' ' : c;
+    }
+    if (!encodable(text)) {
+        // Arabic, CJK, emoji and the like go in as a picture of the text
+        Image pixels;
+        float w, h;
+        textBox(o, w, h);
+        return renderText(o, 4, pixels) && put(imageObject(doc, m, &pixels, nullptr, o.x, H - o.y - h, w, h));
+    }
+    const Font& spec = fontOf(o.font);
+    const char* name = o.bold ? spec.bold : spec.regular;
+    FPDF_FONT& font = fonts[name];
+    if (!font) font = FPDFText_LoadStandardFont(doc, name);
+    if (!font) return false;
+    size_t from = 0;
+    for (int line = 0; from <= text.size(); line++) {
+        size_t to = text.find(L'\n', from);
+        if (to == std::wstring::npos) to = text.size();
+        std::wstring part = text.substr(from, to - from);
+        from = to + 1;
+        if (part.empty()) continue;
+        FPDF_PAGEOBJECT t = FPDFPageObj_CreateTextObj(doc, font, o.size);
+        if (!t || !FPDFText_SetText(t, reinterpret_cast<FPDF_WIDESTRING>(part.c_str()))) return false;
+        FPDFPageObj_SetFillColor(t, (o.color >> 16) & 255, (o.color >> 8) & 255, o.color & 255, 255);
+        FPDFPageObj_Transform(t, 1, 0, 0, 1, o.x, H - o.y - (spec.baseline + line * LINE) * o.size);
+        FPDFPageObj_Transform(t, m.a, m.b, m.c, m.d, m.e, m.f);
+        put(t);
+    }
     return true;
 }
 
-}
-
-bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& assets, Bytes& out, std::wstring& error) {
+bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& assets, Bytes& out, std::wstring& error,
+              bool engraved) {
     bool needPassword = false;
     // work on a second copy so the document on screen stays untouched
     auto copy = Document::open(source.bytes(), source.password(), needPassword, error);
@@ -403,78 +472,27 @@ bool buildPdf(Document& source, const std::vector<Obj>& objects, const Assets& a
         Document::Page* page = copy->page(i);
         if (!page) { cleanup(); error = L"a page could not be read"; return false; }
         float H = copy->size(i).h;
-        double ox, oy, ax, ay, bx, by;
-        copy->toPdf(i, 0, H, ox, oy);
-        copy->toPdf(i, 100, H, ax, ay);
-        copy->toPdf(i, 0, H - 100, bx, by);
-        Placement m{ (ax - ox) / 100, (ay - oy) / 100, (bx - ox) / 100, (by - oy) / 100, ox, oy };
+        const Placement m = placementOf(*copy, i);
+        bool printed = false;               // whether anything went into the page itself
 
         for (const Obj& o : objects) {
             if (o.page != i) continue;
-            bool ok = true;
-            if (o.kind == Kind::Image) {
-                auto it = assets.find(o.asset);
-                if (it == assets.end()) continue;
-                if (isJpeg(it->second.file)) ok = addImage(doc, page->page, m, nullptr, &it->second.file, o.x, H - o.y - o.h, o.w, o.h);
-                else {
-                    Image pixels;
-                    ok = decodeImage(it->second.file, pixels, 6000) && addImage(doc, page->page, m, &pixels, nullptr, o.x, H - o.y - o.h, o.w, o.h);
-                }
-            } else if (o.kind == Kind::Draw) {
-                Pt start;
-                std::vector<Curve> curves;
-                smoothPath(placedPoints(o), start, curves);
-                if (curves.empty()) continue;
-                FPDF_PAGEOBJECT path = FPDFPageObj_CreateNewPath(start.x, H - start.y);
-                for (auto& c : curves) FPDFPath_BezierTo(path, c.c1.x, H - c.c1.y, c.c2.x, H - c.c2.y, c.end.x, H - c.end.y);
-                FPDFPath_SetDrawMode(path, FPDF_FILLMODE_NONE, 1);
-                FPDFPageObj_SetStrokeColor(path, (o.color >> 16) & 255, (o.color >> 8) & 255, o.color & 255, o.highlight ? 115 : 255);
-                float kx = o.bw ? o.w / o.bw : 1, ky = o.bh ? o.h / o.bh : 1;
-                FPDFPageObj_SetStrokeWidth(path, o.width * std::sqrt(kx * ky));
-                FPDFPageObj_SetLineCap(path, FPDF_LINECAP_ROUND);
-                FPDFPageObj_SetLineJoin(path, FPDF_LINEJOIN_ROUND);
-                if (o.highlight) FPDFPageObj_SetBlendMode(path, "Multiply");
-                FPDFPageObj_Transform(path, m.a, m.b, m.c, m.d, m.e, m.f);
-                FPDFPage_InsertObject(page->page, path);
-            } else {
-                std::wstring text;
-                for (wchar_t c : o.text) {
-                    if (c == L'\t') text += L"    ";
-                    else if (c != L'\r') text += c == 0x00A0 ? L' ' : c;
-                }
-                if (encodable(text)) {
-                    const Font& spec = fontOf(o.font);
-                    const char* name = o.bold ? spec.bold : spec.regular;
-                    FPDF_FONT& font = fonts[name];
-                    if (!font) font = FPDFText_LoadStandardFont(doc, name);
-                    size_t from = 0;
-                    for (int line = 0; font && from <= text.size(); line++) {
-                        size_t to = text.find(L'\n', from);
-                        if (to == std::wstring::npos) to = text.size();
-                        std::wstring part = text.substr(from, to - from);
-                        from = to + 1;
-                        if (part.empty()) continue;
-                        FPDF_PAGEOBJECT t = FPDFPageObj_CreateTextObj(doc, font, o.size);
-                        if (!t || !FPDFText_SetText(t, reinterpret_cast<FPDF_WIDESTRING>(part.c_str()))) { ok = false; break; }
-                        FPDFPageObj_SetFillColor(t, (o.color >> 16) & 255, (o.color >> 8) & 255, o.color & 255, 255);
-                        FPDFPageObj_Transform(t, 1, 0, 0, 1, o.x, H - o.y - (spec.baseline + line * LINE) * o.size);
-                        FPDFPageObj_Transform(t, m.a, m.b, m.c, m.d, m.e, m.f);
-                        FPDFPage_InsertObject(page->page, t);
-                    }
-                    ok = ok && font;
+            std::vector<FPDF_PAGEOBJECT> content;
+            bool ok = contentOf(doc, fonts, m, H, o, assets, content);
+            if (ok && !content.empty()) {
+                if (engraved) {
+                    for (FPDF_PAGEOBJECT object : content) FPDFPage_InsertObject(page->page, object);
+                    printed = true;
                 } else {
-                    // Arabic, CJK, emoji and the like go in as a picture of the text
-                    Image pixels;
-                    float w, h;
-                    textBox(o, w, h);
-                    ok = renderText(o, 4, pixels) && addImage(doc, page->page, m, &pixels, nullptr, o.x, H - o.y - h, w, h);
+                    auto it = assets.find(o.asset);
+                    ok = addEditable(page->page, m, H, o, o.kind == Kind::Image && it != assets.end() ? &it->second : nullptr, content);
                 }
-            }
+            } else for (FPDF_PAGEOBJECT object : content) FPDFPageObj_Destroy(object);
             if (!ok) { cleanup(); error = L"one of the added items could not be written"; return false; }
         }
-        if (!FPDFPage_GenerateContent(page->page)) { cleanup(); error = L"a page could not be written"; return false; }
+        if (printed && !FPDFPage_GenerateContent(page->page)) { cleanup(); error = L"a page could not be written"; return false; }
     }
-    bool ok = save(doc, out);
+    bool ok = saveCopy(doc, out);
     cleanup();
     if (!ok) error = L"the PDF could not be written";
     return ok;
@@ -508,7 +526,7 @@ bool insertPdfs(const MergeInput& base, const std::vector<MergeInput>& added, in
     bool ok = true;
     for (size_t n = 0; ok && n < added.size(); n++) ok = importFile(doc, added[n], n + 1, at, error);
     if (ok) {
-        ok = save(doc, out);
+        ok = saveCopy(doc, out);
         if (!ok) error = L"the merged PDF could not be written";
     }
     FPDF_CloseDocument(doc);
@@ -524,7 +542,7 @@ bool blankPdf(int pages, PageSize size, Bytes& out) {
         ok = page && FPDFPage_GenerateContent(page);
         if (page) FPDF_ClosePage(page);
     }
-    ok = ok && save(doc, out);
+    ok = ok && saveCopy(doc, out);
     if (doc) FPDF_CloseDocument(doc);
     return ok;
 }
@@ -536,7 +554,7 @@ bool mergePdfs(const std::vector<MergeInput>& inputs, Bytes& out, std::wstring& 
     int at = 0;
     for (size_t n = 0; ok && n < inputs.size(); n++) ok = importFile(merged, inputs[n], n + 1, at, error);
     if (ok) {
-        ok = save(merged, out);
+        ok = saveCopy(merged, out);
         if (!ok) error = L"the merged PDF could not be written";
     }
     if (merged) FPDF_CloseDocument(merged);

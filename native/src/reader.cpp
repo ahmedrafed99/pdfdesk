@@ -7,7 +7,7 @@
 
 void Window::readerOpened() {
     contents.reset(doc->outline());
-    markKey = wide(sha256Hex(doc->bytes()));
+    markKey = wide(doc->key());
     loadMarks();
     sideScroll = 0;
     sidePage = -1;
@@ -605,8 +605,16 @@ void Window::highlightSelection(bool toggle) {
     // never one highlight on top of another: the old one gives way to the new colour
     if (!same || toggle) {
         cutMarks(lines);
-        if (!same)
+        if (!same) {
+            const int from = nextId;
             for (auto& [page, l] : lines) addMark(page, l.x0, l.x1, (l.y0 + l.y1) / 2, l.y1 - l.y0, color);
+            // swiped with the highlighter; chosen from the bar beside selected text, the text stays selected
+            if (!toggle) {
+                std::vector<int> made;
+                for (int id = from; id < nextId; id++) made.push_back(id);
+                justMade(std::move(made));
+            }
+        }
         commit();
     }
     invalidate();
@@ -682,7 +690,7 @@ void Window::print() {
     std::wstring error;
     Bytes edited;
     std::unique_ptr<Document> copy;
-    bool need = false, ok = objects.empty() || buildPdf(*doc, objects, assets, edited, error);
+    bool need = false, ok = objects.empty() || buildPdf(*doc, objects, assets, edited, error, true);
     // a separate copy, because flattening for print changes the pages
     if (ok) copy = Document::open(objects.empty() ? doc->bytes() : edited, doc->password(), need, error);
     if (copy) {

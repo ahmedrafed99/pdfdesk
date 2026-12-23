@@ -3,4 +3,5 @@
 .playwright-mcp/
 native/build/
 native/third_party/
+__pycache__/
 !native/tests/data/*.pdf

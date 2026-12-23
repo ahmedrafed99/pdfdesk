@@ -1,9 +1,7 @@
-// The picture: the rendered layers of the machine, the sheet with what was typed on it, the bars in
+// The classic picture: the rendered layers of the machine, the sheet with what was typed on it, the bars in
 // motion and the light over everything. Positions come from typewriter_layout.h.
-#include "typewriter.h"
-#include <d2d1_1.h>
-#include <d2d1effects.h>
-#include <cmath>
+#include "typewriter_surface.h"
+#include "typewriter_download.h"
 
 using namespace tw;
 using D2D1::ColorF;
@@ -11,13 +9,12 @@ using D2D1::Matrix3x2F;
 
 namespace {
 
-constexpr uint32_t INK = 0x1c1915, BACK = 0x241a12;
+constexpr uint32_t BACK = 0x241a12;
 constexpr float DESK = 2.6f;                    // as DESK in tools/typewriter/scene.py
 constexpr double PRESS_MS = 90;
 
 D2D1_POINT_2F at(const D2D1_RECT_F& r, Spot s) { return { r.left + s.x * (r.right - r.left), r.top + s.y * (r.bottom - r.top) }; }
 D2D1_RECT_F slid(const D2D1_RECT_F& r, float by) { return { r.left + by, r.top, r.right + by, r.bottom }; }
-float noise(size_t i) { double v = std::sin((double)i * 91.7) * 43758.5; return (float)(v - std::floor(v)); }   // same letter, same unevenness
 float ribbonLift(double age) {                  // up with the bar, down just after it
     const double up = RISE + HOLD + 45;
     return age < up ? (float)std::pow(std::sin(3.14159265 * std::max(0.0, age) / up), .6) : 0;
@@ -56,44 +53,14 @@ View lookAt(bool zoomed, float W, float H, float caretX, float caretTop) {
 
 }
 
-struct Typewriter::Scene {
-    ID2D1RenderTarget* owner = nullptr;
-    float W = 0, H = 0;
+struct Typewriter::Scene : Surface {
     bool zoomed = false;
-    ID2D1BitmapRenderTarget* canvas = nullptr;  // the picture before the light
-    ID2D1SolidColorBrush* brush = nullptr;
-    ID2D1Bitmap* light = nullptr;
     bool lightAmbient = false;
-    std::map<std::wstring, ID2D1Bitmap*> pictures;
+    const std::wstring folder = classicFolder();
 
-    ~Scene() {
-        for (auto& p : pictures) release(p.second);
-        release(light);
-        release(brush);
-        release(canvas);
-    }
-
-    // a picture, decoded no larger than it is shown
-    ID2D1Bitmap* picture(const std::wstring& name, float shownWide = 0) {
-        auto found = pictures.find(name);
-        if (found != pictures.end()) return found->second;
-        Bytes data;
-        Image img;
-        ID2D1Bitmap* bitmap = nullptr;
-        float dpi, unused;
-        owner->GetDpi(&dpi, &unused);
-        int largest = shownWide > 0 ? std::max(64, (int)std::ceil(shownWide * dpi / 96)) : 2400;
-        if (readFile(assetFolder() + name, data) && decodeImage(data, img, largest)) bitmap = uploadBitmap(canvas, img);
-        return pictures.emplace(name, bitmap).first->second;
-    }
-
+    using Surface::picture;
     void draw(const std::wstring& name, const D2D1_RECT_F& r, float opacity = 1) {
-        if (ID2D1Bitmap* b = picture(name, r.right - r.left)) canvas->DrawBitmap(b, r, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    }
-
-    void fill(const D2D1_RECT_F& r, uint32_t color, float alpha = 1) {
-        brush->SetColor(ColorF(color, alpha));
-        canvas->FillRectangle(r, brush);
+        if (ID2D1Bitmap* b = picture(folder + name, r.right - r.left)) canvas->DrawBitmap(b, r, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
 
     void shade(const D2D1_RECT_F& r, const std::vector<D2D1_GRADIENT_STOP>& stops, ID2D1Geometry* shape = nullptr) {
@@ -118,7 +85,7 @@ struct Typewriter::Scene {
 
     /* ----- the sheet ----- */
     void paper(const View& v, const D2D1_RECT_F& area, float round) {
-        ID2D1Bitmap* texture = picture(L"paper.jpg");
+        ID2D1Bitmap* texture = picture(assetFolder() + L"paper.jpg");
         Com<ID2D1BitmapBrush> tiles;
         if (!texture || FAILED(canvas->CreateBitmapBrush(texture, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP), &tiles))) return;
         tiles->SetTransform(v.sheet());
@@ -220,7 +187,7 @@ struct Typewriter::Scene {
 
     // one typebar, "way" of the way from its rest to the paper
     void openBar(const D2D1_RECT_F& m, int i, float way, float alpha) {
-        ID2D1Bitmap* bar = picture(L"typebar.png");
+        ID2D1Bitmap* bar = picture(folder + L"typebar.png");
         if (!bar) return;
         const int steps = BAR_STEPS - 1, k = std::min(steps - 1, (int)(way * steps));
         const float f = way * steps - k;
@@ -296,34 +263,13 @@ struct Typewriter::Scene {
         }
     }
 
-    // the light is multiplied over the picture, which needs the newer Direct2D of Windows 8 and later
-    void present(ID2D1RenderTarget* target) {
-        Com<ID2D1Bitmap> scene;
-        Com<ID2D1DeviceContext> dc;
-        Com<ID2D1Effect> stretch, multiply;
-        if (FAILED(canvas->GetBitmap(&scene))) return;
-        if (light && SUCCEEDED(target->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc)))
-            && SUCCEEDED(dc->CreateEffect(CLSID_D2D12DAffineTransform, &stretch)) && SUCCEEDED(dc->CreateEffect(CLSID_D2D1Blend, &multiply))) {
-            const D2D1_SIZE_F made = light->GetSize();
-            stretch->SetInput(0, light);
-            stretch->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, Matrix3x2F::Scale(W / made.width, H / made.height));
-            multiply->SetInput(0, scene);
-            multiply->SetInputEffect(1, stretch);
-            multiply->SetValue(D2D1_BLEND_PROP_MODE, D2D1_BLEND_MODE_MULTIPLY);
-            dc->DrawImage(multiply);
-        } else target->DrawBitmap(scene, D2D1::RectF(0, 0, W, H));
-    }
 };
 
-bool Typewriter::paint(ID2D1RenderTarget* target, float width, float height) {
-    if (!scene || scene->owner != target || scene->W != width || scene->H != height || scene->zoomed != zoomed) {
+bool Typewriter::paintClassic(ID2D1RenderTarget* target, float width, float height) {
+    if (!scene || !scene->fits(target, width, height) || scene->zoomed != zoomed) {
         scene = std::make_shared<Scene>();
-        scene->owner = target;
-        scene->W = width;
-        scene->H = height;
         scene->zoomed = zoomed;
-        if (FAILED(target->CreateCompatibleRenderTarget(D2D1::SizeF(width, height), &scene->canvas))
-            || FAILED(scene->canvas->CreateSolidColorBrush(ColorF(0), &scene->brush))) { scene.reset(); return false; }
+        if (!scene->create(target, width, height)) { scene.reset(); return false; }
     }
     Scene& s = *scene;
     const double time = now();
@@ -340,13 +286,8 @@ bool Typewriter::paint(ID2D1RenderTarget* target, float width, float height) {
     s.canvas->EndDraw();
 
     if (!s.light || s.lightAmbient != ambient) {
-        release(s.light);
         const float reach = (v.machine.right - v.machine.left) * (zoomed ? .75f : 1);
-        float dpiX, dpiY;
-        target->GetDpi(&dpiX, &dpiY);                // the effects only agree with a bitmap of the same dpi
-        Image map = lightMap(std::max(1, (int)width / 6), std::max(1, (int)height / 6), width, height, v.printX, v.lineY - 12 * v.scale, reach, ambient);
-        target->CreateBitmap(D2D1::SizeU(map.w, map.h), map.px.data(), map.w * 4,
-            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpiX, dpiY), &s.light);
+        s.setLight(lightMap(std::max(1, (int)width / 6), std::max(1, (int)height / 6), width, height, v.printX, v.lineY - 12 * v.scale, reach, ambient));
         s.lightAmbient = ambient;
     }
     s.present(target);
@@ -358,5 +299,3 @@ bool Typewriter::paint(ID2D1RenderTarget* target, float width, float height) {
     for (auto it = lifted.begin(); it != lifted.end();) it = time - it->second > PRESS_MS ? lifted.erase(it) : std::next(it);
     return moving;
 }
-
-void Typewriter::drop() { scene.reset(); }

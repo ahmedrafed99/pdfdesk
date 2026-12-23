@@ -1,7 +1,6 @@
-// The lamp, out of sight: a soft fan of light opening upward from the letter being typed, or an even
-// light over the whole desk. Worked out small, as it has no sharp edges, and multiplied over the picture.
-#include "typewriter.h"
-#include <cmath>
+// The lamps, out of sight. The classic's is a soft fan of light opening upward from the letter being typed, or an even
+// light over the whole desk. Worked out small, as they have no sharp edges, and multiplied over the picture.
+#include "typewriter_surface.h"
 
 namespace tw {
 
@@ -27,6 +26,30 @@ void add(Rgb& to, Rgb light, float amount = 1) {
     to.b += light.b * amount;
 }
 
+// a map of the given size, each point lit by "shade(x, y)" in screen units
+template <class F> Image lit(int w, int h, float screenW, float screenH, F&& shade) {
+    Image out;
+    out.w = w;
+    out.h = h;
+    out.px.resize((size_t)w * h * 4);
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            const Rgb light = shade((i + .5f) * screenW / w, (j + .5f) * screenH / h);
+            uint8_t* to = &out.px[((size_t)j * w + i) * 4];
+            to[0] = (uint8_t)std::min(255.0f, light.b);
+            to[1] = (uint8_t)std::min(255.0f, light.g);
+            to[2] = (uint8_t)std::min(255.0f, light.r);
+            to[3] = 255;
+        }
+    return out;
+}
+
+// 1 well inside an edge, 0 well outside it, soft over twice "blur"
+float inside(float outside, float blur) {
+    const float cover = std::max(0.0f, std::min(1.0f, .5f - outside / (2 * blur)));
+    return cover * cover * (3 - 2 * cover);
+}
+
 }
 
 Image lightMap(int w, int h, float screenW, float screenH, float x, float y, float reach, bool ambient) {
@@ -35,16 +58,10 @@ Image lightMap(int w, int h, float screenW, float screenH, float x, float y, flo
     static const Stop beam[] = { { 0, 0x877a66 }, { .3f, 0x746754 }, { .65f, 0x3a3227 }, { 1, 0 } };
     static const Stop heart[] = { { 0, 0x1c1914 }, { 1, 0 } };      // on the letters being typed: a touch, no hot spot
 
-    Image out;
-    out.w = w;
-    out.h = h;
-    out.px.resize((size_t)w * h * 4);
     const float foot = reach * .045f, rise = y + 100, spread = rise * 1.7f, blur = reach * .056f;
     const float slope = (spread - foot) / (rise + 22), across = 1 / std::sqrt(1 + slope * slope);
 
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++) {
-            const float px = (i + .5f) * screenW / w, py = (j + .5f) * screenH / h;
+    return lit(w, h, screenW, screenH, [&](float px, float py) {
             Rgb light;
             if (ambient) light = along(room, std::hypot(px - x, py - y) / (std::hypot(screenW, screenH) * .75f));
             else {
@@ -53,17 +70,33 @@ Image lightMap(int w, int h, float screenW, float screenH, float x, float y, flo
                 // how far outside the fan this point is, turned into a soft edge
                 float up = std::max(0.0f, (y + 22 - py) / (rise + 22));
                 float outside = std::max((std::fabs(px - x) - (foot + (spread - foot) * up)) * across, py - (y + 22));
-                float cover = std::max(0.0f, std::min(1.0f, .5f - outside / (2 * blur)));
-                add(light, along(beam, std::hypot(px - x, py - y) / (reach * .7f)), cover * cover * (3 - 2 * cover));
+                add(light, along(beam, std::hypot(px - x, py - y) / (reach * .7f)), inside(outside, blur));
                 add(light, along(heart, std::hypot((px - x) / (reach * .2f), (py - y + 8) / (reach * .12f))));
             }
-            uint8_t* to = &out.px[((size_t)j * w + i) * 4];
-            to[0] = (uint8_t)std::min(255.0f, light.b);
-            to[1] = (uint8_t)std::min(255.0f, light.g);
-            to[2] = (uint8_t)std::min(255.0f, light.r);
-            to[3] = 255;
-        }
-    return out;
+        return light;
+    });
+}
+
+Image beamMap(int w, int h, float screenW, float screenH, float x, float y, float size) {
+    static const Stop side[] = { { 0, 0xb0a084 }, { .4f, 0x776a53 }, { 1, 0 } };
+    static const Stop middle[] = { { 0, 0xc2b293 }, { .4f, 0x6c604b }, { 1, 0 } };
+    static const Stop halo[] = { { 0, 0x5e5646 }, { 1, 0 } };
+    constexpr float STRENGTH = .6f, DEGREE = 3.14159265f / 180;
+    const float foot = y + size * 1.2f, far_ = std::max(screenW, screenH) * .62f;
+    return lit(w, h, screenW, screenH, [&](float px, float py) {
+        const float away = std::hypot(px - x, py - foot), angle = std::atan2(px - x, foot - py);
+        // one beam, between two angles from straight up
+        auto beam = [&](Rgb& to, float from, float upTo, float blur, const Stop (&stops)[3]) {
+            const float off = std::max(from * DEGREE - angle, angle - upTo * DEGREE);
+            add(to, along(stops, away / far_), inside(off * away, blur) * STRENGTH);
+        };
+        Rgb light = rgb(0x3c3936);
+        beam(light, -66, -18, size * .9f, side);
+        beam(light, 18, 66, size * .9f, side);
+        beam(light, -40, 40, size * 2.2f, middle);
+        add(light, along(halo, std::hypot(px - x, py - y + size) / (size * 6)), STRENGTH);
+        return light;
+    });
 }
 
 }

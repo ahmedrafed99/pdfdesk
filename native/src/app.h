@@ -1,6 +1,6 @@
 // The application window. One process, one window per document, drawn with Direct2D.
 // window.cpp: frame, input   toolbar.cpp: top bar and menu   rails.cpp: tool and navigation rails   stylebar.cpp: tool options
-// editor.cpp: pages and editing   reader.cpp: side panel, find, print   icons.cpp: button icons
+// editor.cpp: pages and editing   reader.cpp: side panel, find, print   icons.cpp: button icons   cursors.cpp: tool pointers
 // home.cpp: the home screen   recent.cpp: the files opened lately
 // signatures.cpp   merge.cpp   merge_preview.cpp   selection_bar.cpp   session.cpp: autosave and recovery   main.cpp: startup and settings
 // theme.cpp: colours, fonts, paper and pencil, the theme chooser
@@ -14,11 +14,13 @@
 
 constexpr UINT WM_APP_RENDER = WM_APP + 1;
 constexpr UINT WM_APP_OPEN = WM_APP + 2;
-enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW, TIMER_TYPED };
+constexpr UINT WM_APP_FETCH = WM_APP + 3;       // the typewriter download moved on
+enum : UINT_PTR { TIMER_TOAST = 1, TIMER_AUTOSAVE, TIMER_ARMED, TIMER_FIND, TIMER_TIP, TIMER_SEARCH, TIMER_PLACE, TIMER_PREVIEW, TIMER_TYPED, TIMER_FRESH };
 
 enum class Mode { View, Home, Merge, Type };   // a document with its tools, the home screen, the merge screen or the typewriter
 enum class Tool : int32_t { Select, Text, Draw, Highlight, Erase };
-enum class Icon { Select, Highlight, Draw, Text, Erase, Picture, Sign, Pages, Contents, Bookmark, Find, Undo, Redo, Up, Down, Plus, Minus, Copy, Trash, Full, Home };
+enum class Icon { Select, Highlight, Draw, Text, Erase, Picture, Sign, Pages, Contents, Bookmark, Find, Undo, Redo, Up, Down, Plus, Minus, Copy, Trash, Full, Home,
+                  Back, Save, NewSheet, Sound, Muted, Font, Swap, Light, Zoom };
 
 constexpr float BAR = 53;                // height of the top bar
 constexpr float RAIL = 52;               // width of the rails left and right of a document
@@ -42,7 +44,8 @@ struct Style {
 };
 
 enum { THEME_PAPER, THEME_PENCIL, THEME_NIGHT, THEME_BLACK, THEME_COUNT };
-constexpr int FIRST_FONT_RESOURCE = 101, LAST_FONT_RESOURCE = 103;     // see res/app.rc
+constexpr int FIRST_FONT_RESOURCE = 101, LAST_FONT_RESOURCE = 104;     // see res/app.rc
+constexpr int PREVIEW_MINIMAL = 201, PREVIEW_CLASSIC = 202;
 constexpr const wchar_t* UI_FONT = L"Literata";                        // of buttons and menus
 
 struct Settings {
@@ -79,6 +82,10 @@ uint32_t blend(uint32_t color, uint32_t with, int by);     // by 0..255: how far
 uint32_t inkColor(uint32_t color);          // how something written or drawn looks on screen
 void toneImage(Image& img, const std::vector<RECT>& pictures, int originX, int originY, bool textured);
 Image pencilTooth();
+
+// icons.cpp: the lines of an icon, in a square of the given size from that corner
+void strokeIcon(ID2D1RenderTarget* target, ID2D1Brush* ink, Icon icon, D2D1_POINT_2F corner, float size, float width);
+HCURSOR toolCursor(Icon icon, float scale);    // cursors.cpp; scale: device pixels per DIP
 
 struct Hit {
     Box r;
@@ -174,6 +181,7 @@ public:
     void restoreSession(const std::wstring& file);
     void themeChanged();
     void startTyping();                    // typing.cpp
+    void chooseTypewriter();               // typewriter_picker.cpp
 
     void toast(const std::wstring& message, bool error = false);
 
@@ -235,6 +243,17 @@ private:
     void paintToolRail();                  // rails.cpp
     void paintNavRail();
     void paintStyleBar();                  // stylebar.cpp
+    void paintObjectBar();                 // the one under an object
+    std::vector<int> fresh;                // what was just drawn or highlighted, and is not selected
+    Pt freshAt{};                          // where the pointer was then
+    Box freshArea{};                       // it and its bar, on screen
+    DWORD freshSince = 0;
+    void justMade(std::vector<int> ids);
+    void forgetFresh();
+    void reachFresh(Pt p);                 // the pointer moved: far off dismisses the bar
+    std::vector<int> barTargets();
+    void chooseFont(int current);
+    void resizeText(float by);             // the selected text
     ColorPicker picker;                    // colorpicker.cpp
     void openPicker(Pt at, uint32_t current, std::function<void(uint32_t)> apply);
     void closePicker();
@@ -368,7 +387,7 @@ private:
     void placeImage(Bytes file, int pw, int ph, float widthShare, const Pt* at, int page);
     void pasteImage();
     void drop(HDROP files);
-    void save();
+    void save(bool engraved = false);
 
     /* ----- reading (reader.cpp) ----- */
     OutlineTree contents;
@@ -490,9 +509,19 @@ private:
     void restoreMergeList();
     void clearMerge();
 
+    /* ----- choosing a typewriter (typewriter_picker.cpp) ----- */
+    bool typewriterPicker = false;
+    ID2D1Bitmap* typewriterShots[2]{};
+    void paintTypewriterPicker();
+    void takeTypewriter(bool classic);
+    void dropTypewriterShots();
+
     /* ----- typewriter (typing.cpp) ----- */
     void leaveTyping();
     void paintTyping();
+    void paintTypingControls();            // typewriter_dock.cpp
+    double quietSince = 0;                 // when typing sent the controls away; 0: they are there
+    void quieten();
     bool typingKey(WPARAM vk);
     void typed(wchar_t c);
     void saveTyped();

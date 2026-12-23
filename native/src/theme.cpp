@@ -96,7 +96,9 @@ static uint32_t toned(uint32_t color) {
 uint32_t inkColor(uint32_t color) {
     if (!pagesToned()) return color;
     if (!pencilTheme()) return toned(color);
-    // graphite: every colour becomes a grey, dark enough to read
+    // coloured pencils keep their colour; black, white and greys are the graphite one, dark enough to read
+    const int r = channel(color, 16), g = channel(color, 8), b = channel(color, 0);
+    if (std::max({ r, g, b }) - std::min({ r, g, b }) > 40) return color;
     int light = (channel(color, 16) * 30 + channel(color, 8) * 59 + channel(color, 0) * 11) / 100;
     int v = mix(0x1f, 0x86, light);
     return (v << 16) | (v << 8) | v;

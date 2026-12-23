@@ -1,5 +1,6 @@
 // The pages: layout, rendering, and adding text, drawings and images on top of them.
 #include "app.h"
+#include <d2d1_1.h>
 #include <shellapi.h>
 #include <cmath>
 #include <cwctype>
@@ -22,6 +23,10 @@ void Window::openDocument(const std::wstring& path) {
 void Window::setDocument(std::unique_ptr<Document> d, const std::wstring& path, const std::wstring& name) {
     closeDocument();
     doc = std::move(d);
+    // what was added and saved before can be changed or removed again
+    objects = doc->liftMarks(assets);
+    for (auto& o : objects) o.id = nextId++;
+    committed = saved = objects;
     docPath = path;
     docName = name;
     offsets.assign(doc->count() + 1, 0);
@@ -66,6 +71,7 @@ void Window::closeDocument() {
     undoStack.clear();
     redoStack.clear();
     assets.clear();
+    fresh.clear();
     stroking = {};
     neverSaved = false;
     nextId = 1;
@@ -157,6 +163,7 @@ void Window::duplicate() {
 
 void Window::setTool(Tool t) {
     finishEditing();
+    forgetFresh();
     tool = t;
     if (tool != Tool::Select) { selected = 0; selA = selB = {}; }
     stroking = {};
@@ -164,13 +171,14 @@ void Window::setTool(Tool t) {
 }
 
 void Window::applyStyle(const std::function<void(Style&)>& defaults, const std::function<void(Obj&)>& object, bool final) {
-    Obj* o = byId(selected);
+    const std::vector<int> ids = barTargets();
+    Obj* o = ids.empty() ? nullptr : byId(ids.front());
     Style* d = nullptr;
     if (o) d = o->kind == Kind::Text ? &settings.text : o->kind == Kind::Draw ? (o->highlight ? &settings.highlight : &settings.draw) : nullptr;
     else d = tool == Tool::Text ? &settings.text : tool == Tool::Draw ? &settings.draw : tool == Tool::Highlight ? &settings.highlight : nullptr;
     if (d) defaults(*d);
     if (o && o->kind != Kind::Image) {
-        object(*o);
+        for (int id : ids) object(*byId(id));
         if (final && !editing) commit();
         else changed();
     }
@@ -321,7 +329,7 @@ ID2D1Bitmap* Window::assetBitmap(int id) {
     // photos stay as they are; ink on a transparent ground, such as a signature, has to follow the page
     bool opaque = true;
     for (size_t i = 3; opaque && i < img.px.size(); i += 4) opaque = img.px[i] == 255;
-    if (!opaque && (pagesInverted() || pencilTheme())) toneImage(img, {}, 0, 0, false);
+    if (!opaque && pagesInverted()) toneImage(img, {}, 0, 0, false);      // on light pages it keeps its own colour
     return assetBitmaps[id] = upload(img);
 }
 
@@ -517,9 +525,15 @@ void Window::paintObject(const Obj& o, const Box& page) {
             bool light = !pagesInverted() || onPicture(o);
             float width = o.id < 0 ? o.width : drawnWidth(o);
             if (o.highlight) {
-                if (pencilTheme() && pagesToned()) brush->SetColor(ColorF(0x55554f, 0.24f));
-                else brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
+                // a highlighter keeps its colour in every theme. On light paper it only darkens, as ink would, so
+                // the letters under it stay as black as they were
+                Com<ID2D1DeviceContext> dc;
+                if (light && SUCCEEDED(rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc)))) {
+                    dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_MIN);
+                    brush->SetColor(ColorF(blend(pagesToned() ? palette().page : 0xffffff, o.color, 115)));
+                } else brush->SetColor(ColorF(o.color, light ? 0.45f : 0.3f));
                 rt->DrawGeometry(path, brush, width, round);
+                if (dc) dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
             } else if (pencilTheme() && pagesToned()) {
                 // a firm line with two faint ones beside it gives the soft edge of graphite
                 brush->SetColor(ColorF(inkColor(o.color), 0.88f));
@@ -572,6 +586,7 @@ int Window::objectAt(int page, Pt p, bool drawingsOnly) {
 }
 
 void Window::pagePress(Pt p) {
+    forgetFresh();
     int page = pageAt(p);
     if (page < 0) {
         finishEditing();
@@ -715,7 +730,10 @@ void Window::startStroke(int page, Pt from) {
         // a click with the highlighter on a highlight takes it away rather than adding a dot
         Obj* under = o.highlight && o.points.size() == 1 ? byId(objectAt(o.page, o.points[0], true)) : nullptr;
         if (under && under->highlight) removeObject(under->id);
-        else addStroke(std::move(o));
+        else {
+            addStroke(std::move(o));
+            justMade({ objects.back().id });
+        }
         commit();
     };
 }
@@ -860,6 +878,8 @@ void Window::editKey(WPARAM vk) {
         else if (vk == 'Z') undo(shift);
         else if (vk == 'Y') undo(true);
         else if (vk == 'S') save();
+        else if (vk == VK_OEM_4) resizeText(-1);          // Ctrl+[
+        else if (vk == VK_OEM_6) resizeText(1);           // Ctrl+]
         return;
     }
     if (vk == VK_LEFT) moveTo(!shift && to > from ? from : previous(caret));
@@ -1019,17 +1039,24 @@ void Window::drop(HDROP handle) {
 }
 
 /* ================= Saving ================= */
-void Window::save() {
+// Save writes the file itself and keeps the additions editable. Save engraved writes a copy to send, in which
+// they are part of the pages
+void Window::save(bool engraved) {
     if (!doc) return;
     finishEditing();
-    std::wstring name = endsWithPdf(docName) ? docName.substr(0, docName.size() - 4) : docName;
-    name += neverSaved ? L".pdf" : L" (edited).pdf";
-    std::wstring path = chooseSavePath(hwnd, folderOf(docPath), name);
-    if (path.empty()) return;
+    std::wstring path = docPath;
+    if (engraved || neverSaved || path.empty()) {
+        std::wstring name = endsWithPdf(docName) ? docName.substr(0, docName.size() - 4) : docName;
+        name += engraved ? L" (engraved).pdf" : L".pdf";
+        path = chooseSavePath(hwnd, folderOf(docPath), name);
+        if (path.empty()) return;
+        if (engraved && lower(path) == lower(docPath))
+            return toast(L"Choose another name: the engraved copy would replace the one you can still edit", true);
+    }
     HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     Bytes out;
     std::wstring error;
-    bool ok = objects.empty() || buildPdf(*doc, objects, assets, out, error);
+    bool ok = objects.empty() || buildPdf(*doc, objects, assets, out, error, engraved);
     const Bytes& result = objects.empty() ? doc->bytes() : out;
     if (ok && !writeFileSafe(path, result.data(), result.size())) {
         ok = false;
@@ -1040,6 +1067,8 @@ void Window::save() {
     std::wstring savedKey = wide(sha256Hex(result));
     saveMarks(savedKey);                      // the saved copy keeps the bookmarks
     savePlace(savedKey);                      // and the reading position
+    if (engraved) return toast(L"Engraved " + fileName(path));       // the document being edited is as it was
+    markKey = savedKey;                       // later bookmarks go with the file as it now is
     saved = objects;
     if (neverSaved) {
         neverSaved = false;

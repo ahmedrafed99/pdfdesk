@@ -38,11 +38,13 @@ There is no separate edit mode: the selection tool reads (selects text, follows 
 The **Aa** button picks one of four themes: Paper, Pencil, Night paper or Black.
 Themes only change what is on screen: saved and printed PDFs keep their own colours and smooth lines.
 
-**Typewriter** on the home screen is for writing: every key swings its bar to the paper. The buttons choose sound,
-a focused or ambient light, the whole machine or a close view, and the font; **Save as PDF** turns the sheet into a
-new PDF. The sheet is kept as you type, and the app starts at the typewriter if it was closed there.
+**Typewriter** on the home screen is for writing, on one of two machines. The minimal one is drawn by the app and needs
+only `res/typewriter` (paper and sounds). The classic one's pictures, `res/typewriter-classic`, are not installed: the
+app downloads them as one pack from a GitHub release. `python tools/typewriter/make_addon.py` makes the pack
+(`native/build/classic.typewriter`) and `src/typewriter_addon.h`, which holds its address, size and fingerprint; attach
+the pack to the release named there. Set `PDFDESK_ADDON_URL` to download it from somewhere else while testing.
 
-Its pictures (`res/typewriter`) are rendered ahead of time, so the app only draws flat images. To redo them, with
+The classic's pictures are rendered ahead of time, so the app only draws flat images. To redo them, with
 Blender and ffmpeg installed, run from the repo root:
 
 ```powershell

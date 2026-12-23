@@ -123,6 +123,7 @@ void Window::dropTarget() {
     for (auto& s : signatures) release(s.bitmap);
     release(signPreview);
     release(toothBrush);
+    dropTypewriterShots();
     release(pencilLayer);
     release(brush);
     release(rt);
@@ -390,6 +391,7 @@ void Window::paint() {
     paintPicker();
     paintMenu();
     paintLooks();
+    paintTypewriterPicker();
     if (mode == Mode::Merge) paintEnlarged();
     if (signOpen) paintSignatures();
     if (passDone) paintPassword();
@@ -412,7 +414,7 @@ void Window::paint() {
 void Window::paintToast() {
     if (toastText.empty()) return;
     float w = std::min(measure(toastText) + 36, W - 32);
-    Box b = box((W - w) / 2, H - 62, w, 38);
+    Box b = box((W - w) / 2, H - (mode == Mode::Type ? 128.0f : 62.0f), w, 38);    // clear of the dock
     fill(b, toastError ? 0xb91c1c : palette().toast, 9);
     label(toastText, { b.left + 12, b.top, b.right - 12, b.bottom }, toastError ? 0xffffff : palette().toastInk);
 }
@@ -422,7 +424,7 @@ void Window::paintTip() {
     float w = measure(tip, 12) + 16;
     float x = clampTo((tipFor.left + tipFor.right - w) / 2, 4.0f, std::max(4.0f, W - w - 4));
     float y = tipFor.bottom + 6;
-    if (y + 24 > H) y = tipFor.top - 30;
+    if (y + 24 > H || (mode == Mode::Type && tipFor.top > H / 2)) y = tipFor.top - 30;
     // the tips of the rails open sideways, so they do not cover the next button
     bool leftRail = tipFor.right <= RAIL, rightRail = tipFor.left >= W - RAIL;
     if (doc && mode == Mode::View && tipFor.top >= BAR && (leftRail || rightRail)) {
@@ -522,6 +524,8 @@ void Window::mouseMove(Pt p) {
     bool moved = p.x != mouse.x || p.y != mouse.y;
     mouse = p;
     if (!moved) return;
+    if (quietSince > 0) { quietSince = 0; invalidate(); }
+    if (!drag) reachFresh(p);
     if (drag) {
         auto move = drag.move;
         if (move) move(p);
@@ -581,6 +585,7 @@ void Window::setMode(Mode m) {
     finishRename(true);
     if (m == Mode::Merge && doc) startMergeFromDocument();
     homeScroll = 0;
+    quietSince = 0;
     if (mode == Mode::Type) leaveTyping();
     mode = m;
     if (mode == Mode::Type) { Typewriter::shared().active = true; Typewriter::shared().save(); }
@@ -588,6 +593,7 @@ void Window::setMode(Mode m) {
     selected = 0;
     stroking = {};
     menuOpen = false;
+    typewriterPicker = false;
     picker = {};
     if (viewing()) {
         view = viewArea();
@@ -624,6 +630,10 @@ bool Window::key(WPARAM vk) {
         else if (ctrl && vk == 'V') pasteImage();
         return true;
     }
+    if (typewriterPicker) {
+        if (vk == VK_ESCAPE) { typewriterPicker = false; invalidate(); }
+        return true;
+    }
     if (picker.open && vk == VK_ESCAPE) { closePicker(); return true; }
     if (looksOpen && vk == VK_ESCAPE) { looksOpen = false; invalidate(); return true; }
     if (ctrl && vk == 'W') { PostMessageW(hwnd, WM_CLOSE, 0, 0); return true; }
@@ -652,7 +662,7 @@ bool Window::key(WPARAM vk) {
         if (vk == 'F') openFind();
         else if (vk == 'P') print();
         else if (vk == 'B') toggleMark(currentPage());
-        else if (vk == 'S') save();
+        else if (vk == 'S') save(shift);
         else if (vk == 'Z') undo(shift);
         else if (vk == 'Y') undo(true);
         else if (vk == 'D') duplicate();
@@ -710,7 +720,7 @@ bool Window::key(WPARAM vk) {
 }
 
 void Window::character(wchar_t c) {
-    if (passDone || signOpen) return;
+    if (passDone || signOpen || typewriterPicker) return;
     if (mode == Mode::Type) return typed(c);
     if (!editing) return;
     if (c == L'\r') editInsert(L"\n");
@@ -815,9 +825,14 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
             // over the pages the cursor follows the tool and what is under it
             if (cursor == nullptr) {
                 cursor = IDC_ARROW;
-                if (tool == Tool::Highlight && doc) {
+                if (tool == Tool::Draw) {
+                    SetCursor(toolCursor(Icon::Draw, scale));
+                    return TRUE;
+                }
+                // the highlighter points like the select tool: a text cursor over words
+                else if (tool == Tool::Highlight && doc) {
                     int page = pageAt(mouse);
-                    if (page >= 0) cursor = overText(page, toPage(page, mouse)) ? IDC_IBEAM : IDC_CROSS;
+                    if (page >= 0 && overText(page, toPage(page, mouse))) cursor = IDC_IBEAM;
                 }
                 else if (tool == Tool::Text) cursor = IDC_IBEAM;
                 else if (tool != Tool::Select) cursor = IDC_CROSS;
@@ -866,6 +881,7 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         invalidate();
         return 0;
     case WM_APP_RENDER: renderOne(); return 0;
+    case WM_APP_FETCH: invalidate(); return 0;
     case WM_COMMAND: {
         HWND from = (HWND)l;
         if (HIWORD(w) == EN_CHANGE && from == findEdit.hwnd && textIn(findEdit) != query) {

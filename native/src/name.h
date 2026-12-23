@@ -7,6 +7,7 @@
 #define APP_EXE "pdfdesk"               // pdfdesk.exe
 #define APP_SETUP "PDF-Desk-Setup"      // the installer
 #define APP_DATA_VAR "PDFDESK_DATA"     // overrides the data folder, used by tests
+#define APP_ADDON_VAR "PDFDESK_ADDON_URL"       // downloads the extra typewriter from elsewhere, used by tests
 
 // what the app was called before: its data folder is taken over and the installer removes it
 #define OLD_APP_NAME "PDF Tools Native"

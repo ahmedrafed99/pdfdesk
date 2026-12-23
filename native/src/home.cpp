@@ -81,7 +81,7 @@ void Window::paintHome() {
         { Icon::Pages, L"Open a PDF", L"Or drop one anywhere here", [this] { chooseAndOpen(); } },
         { Icon::Copy, L"Merge PDFs", L"Join several into one", [this] { setMode(Mode::Merge); } },
         { Icon::Sign, L"Signatures", L"Your saved signatures", [this] { openSignatures(); } },
-        { Icon::Text, L"Typewriter", L"Write a new page", [this] { startTyping(); } },
+        { Icon::Text, L"Typewriter", L"Write a new page", [this] { chooseTypewriter(); } },
     };
     const float tile = (width - (std::size(jobs) - 1) * GAP) / std::size(jobs);
     float x = left;

@@ -39,7 +39,11 @@ Section
   File "build\${EXE}"
   File "build\pdfium.dll"
   File /r "build\licenses"
-  File /r "build\typewriter"
+  RMDir /r "$INSTDIR\typewriter"       ; pictures an earlier version kept here
+  SetOutPath "$INSTDIR\typewriter"
+  File "res\typewriter\paper.jpg"
+  File /r "res\typewriter\sound"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
 
@@ -78,6 +82,7 @@ Section "Uninstall"
   Delete "$INSTDIR\pdfium.dll"
   RMDir /r "$INSTDIR\licenses"
   RMDir /r "$INSTDIR\typewriter"
+  RMDir /r "$LOCALAPPDATA\${APP_ID}\typewriter-classic-v1"      ; the download, not what was made
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
