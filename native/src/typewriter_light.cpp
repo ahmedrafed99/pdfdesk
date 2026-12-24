@@ -77,24 +77,14 @@ Image lightMap(int w, int h, float screenW, float screenH, float x, float y, flo
     });
 }
 
-Image beamMap(int w, int h, float screenW, float screenH, float x, float y, float size) {
-    static const Stop side[] = { { 0, 0xb0a084 }, { .4f, 0x776a53 }, { 1, 0 } };
-    static const Stop middle[] = { { 0, 0xc2b293 }, { .4f, 0x6c604b }, { 1, 0 } };
-    static const Stop halo[] = { { 0, 0x5e5646 }, { 1, 0 } };
-    constexpr float STRENGTH = .6f, DEGREE = 3.14159265f / 180;
+Image beamMap(int w, int h, float screenW, float screenH, float x, float y, float size, float strength, float degrees, float soft) {
+    static const Stop beam[] = { { 0, 0xc2b293 }, { .4f, 0x6c604b }, { 1, 0 } };
+    const float spread = degrees * 3.14159265f / 180;                   // to each side of straight up
     const float foot = y + size * 1.2f, far_ = std::max(screenW, screenH) * .62f;
     return lit(w, h, screenW, screenH, [&](float px, float py) {
         const float away = std::hypot(px - x, py - foot), angle = std::atan2(px - x, foot - py);
-        // one beam, between two angles from straight up
-        auto beam = [&](Rgb& to, float from, float upTo, float blur, const Stop (&stops)[3]) {
-            const float off = std::max(from * DEGREE - angle, angle - upTo * DEGREE);
-            add(to, along(stops, away / far_), inside(off * away, blur) * STRENGTH);
-        };
-        Rgb light = rgb(0x3c3936);
-        beam(light, -66, -18, size * .9f, side);
-        beam(light, 18, 66, size * .9f, side);
-        beam(light, -40, 40, size * 2.2f, middle);
-        add(light, along(halo, std::hypot(px - x, py - y + size) / (size * 6)), STRENGTH);
+        Rgb light = rgb(0x857b6a);          // enough to read the whole sheet by
+        add(light, along(beam, away / far_), inside((std::fabs(angle) - spread) * away, size * soft) * strength);
         return light;
     });
 }

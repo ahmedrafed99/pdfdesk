@@ -431,7 +431,19 @@ void Window::paintHighlights(int page, const Box& b) {
         TextPos a = selA, z = selB;
         if (before(z, a)) std::swap(a, z);
         int start, count;
-        if (selectedSpan(*doc, a, z, page, start, count)) paintRects(start, count, palette().select, 0.3f);
+        if (!selectedSpan(*doc, a, z, page, start, count)) return;
+        // with the highlighter the colour is what has to be seen: a swipe shows it, and what has it is
+        // outlined rather than tinted
+        if (tool == Tool::Highlight) {
+            if (drag.marking) return;
+            auto lines = selectedLines();
+            if (markedColor(lines)) {
+                for (auto& [on, l] : lines)
+                    if (on == page) selectionOutline({ b.left + l.x0 * zoom, b.top + l.y0 * zoom, b.left + l.x1 * zoom, b.top + l.y1 * zoom });
+                return;
+            }
+        }
+        paintRects(start, count, palette().select, 0.3f);
     }
 }
 
@@ -499,9 +511,13 @@ bool Window::hasText(int page) {
 }
 
 void Window::toggleMarking() {
-    // text that is already selected is highlighted straight away (before the tool change drops the selection)
-    if (tool != Tool::Highlight && hasTextSelection()) highlightSelection();
-    setTool(tool == Tool::Highlight ? Tool::Select : Tool::Highlight);
+    if (tool == Tool::Highlight) return setTool(Tool::Select);
+    // text that is already selected is highlighted straight away, and stays selected through the tool change
+    const TextPos a = selA, b = selB;
+    setTool(Tool::Highlight);
+    selA = a;
+    selB = b;
+    highlightSelection();
 }
 
 bool Window::overText(int page, Pt at) { return doc->charAt(page, at.x, at.y, 14) >= 0; }
@@ -551,7 +567,7 @@ static bool markSpan(const Obj& o, float& x0, float& x1, float& middle) {
 static bool sameLine(float middle, const Rect& l) { return std::abs(middle - (l.y0 + l.y1) / 2) < (l.y1 - l.y0) / 2; }
 
 // stored like a highlighter stroke, so saving and undo work the same
-void Window::addMark(int page, float x0, float x1, float middle, float width, uint32_t color) {
+void Window::addMark(std::vector<Obj>& to, int page, float x0, float x1, float middle, float width, uint32_t color) {
     Obj o;
     o.kind = Kind::Draw;
     o.page = page;
@@ -560,7 +576,7 @@ void Window::addMark(int page, float x0, float x1, float middle, float width, ui
     o.width = width;
     float inset = markInset(width, x1 - x0);
     o.points = { { x0 + inset, middle }, { x1 - inset, middle } };
-    addStroke(std::move(o));
+    addStroke(to, std::move(o));
 }
 
 std::optional<uint32_t> Window::markedColor(const std::vector<std::pair<int, Rect>>& lines) const {
@@ -578,12 +594,12 @@ std::optional<uint32_t> Window::markedColor(const std::vector<std::pair<int, Rec
 }
 
 // takes these lines out of the highlights on them; what reaches beyond stays
-void Window::cutMarks(const std::vector<std::pair<int, Rect>>& lines) {
+void Window::cutMarks(std::vector<Obj>& from, const std::vector<std::pair<int, Rect>>& lines) {
     for (auto& [page, l] : lines) {
         float height = l.y1 - l.y0;
         struct Piece { float x0, x1, middle, width; uint32_t color; };
         std::vector<Piece> left;
-        std::erase_if(objects, [&, page = page, &l = l](const Obj& o) {
+        std::erase_if(from, [&, page = page, &l = l](const Obj& o) {
             float x0, x1, middle;
             if (o.page != page || !markSpan(o, x0, x1, middle) || !sameLine(middle, l)) return false;
             if (std::min(x1, l.x1) - std::max(x0, l.x0) < height * 0.25f) return false;
@@ -591,43 +607,41 @@ void Window::cutMarks(const std::vector<std::pair<int, Rect>>& lines) {
             if (x1 - l.x1 > height * 0.5f) left.push_back({ l.x1, x1, middle, drawnWidth(o), o.color });
             return true;
         });
-        for (auto& piece : left) addMark(page, piece.x0, piece.x1, piece.middle, piece.width, piece.color);
+        for (auto& piece : left) addMark(from, page, piece.x0, piece.x1, piece.middle, piece.width, piece.color);
     }
-    if (!byId(selected)) selected = 0;
+}
+
+void Window::markLines(std::vector<Obj>& list, const std::vector<std::pair<int, Rect>>& lines, uint32_t color, bool toggle) {
+    const bool same = markedColor(lines) == color;
+    if (same && !toggle) return;
+    // never one highlight on top of another: the old one gives way to the new colour
+    cutMarks(list, lines);
+    if (!same)
+        for (auto& [page, l] : lines) addMark(list, page, l.x0, l.x1, (l.y0 + l.y1) / 2, l.y1 - l.y0, color);
 }
 
 void Window::highlightSelection(bool toggle) {
     auto lines = selectedLines();
     if (lines.empty()) return;
-    const uint32_t color = settings.highlight.color;
-    bool same = markedColor(lines) == color;
-    if (!toggle) selA = selB = {};
-    // never one highlight on top of another: the old one gives way to the new colour
-    if (!same || toggle) {
-        cutMarks(lines);
-        if (!same) {
-            const int from = nextId;
-            for (auto& [page, l] : lines) addMark(page, l.x0, l.x1, (l.y0 + l.y1) / 2, l.y1 - l.y0, color);
-            // swiped with the highlighter; chosen from the bar beside selected text, the text stays selected
-            if (!toggle) {
-                std::vector<int> made;
-                for (int id = from; id < nextId; id++) made.push_back(id);
-                justMade(std::move(made));
-            }
-        }
-        commit();
-    }
+    markLines(objects, lines, settings.highlight.color, toggle);
+    if (!byId(selected)) selected = 0;
+    commit();
     invalidate();
 }
 
 void Window::markPress(int page, Pt at) {
     // away from text, as on a scanned page, the highlighter is drawn by hand
     if (!overText(page, at)) return startStroke(page, at);
+    // with something selected, a click only lets go of it
+    const bool dismissing = hasTextSelection() || byId(selected);
+    select(0);
     startTextSelection(page, at);
+    drag.marking = true;
     auto follow = drag.up;
-    drag.up = [this, follow, page, at](Pt p) {
+    drag.up = [this, follow, page, at, dismissing](Pt p) {
         if (!doc) return;
         if (hasTextSelection()) return highlightSelection();
+        if (dismissing) return;
         int id = objectAt(page, at, true);
         Obj* o = byId(id);
         if (!o || !o->highlight) return follow(p);

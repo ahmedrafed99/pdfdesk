@@ -49,6 +49,7 @@ void Window::paintTypingControls() {
         items.push_back({ Icon::Zoom, t.zoomed ? L"View: zoomed" : L"View: standard", [] { auto& s = Typewriter::shared(); s.zoomed = !s.zoomed; } });
         items.push_back({ Icon::Light, t.ambient ? L"Light: ambient" : L"Light: focused", [] { auto& s = Typewriter::shared(); s.ambient = !s.ambient; } });
     }
+    else items.push_back({ Icon::Light, L"Light", [this] { lightPanel = !lightPanel; } });
     items.push_back({ t.muted ? Icon::Muted : Icon::Sound, t.muted ? L"Sound: off" : L"Sound: on", [] { auto& s = Typewriter::shared(); s.muted = !s.muted; } });
 
     // discarding asks again, in words, where the button was
@@ -82,6 +83,27 @@ void Window::paintTypingControls() {
     paintIcon(Icon::Save, box(save.left + 10, y, 22, BUTTON), PAPER_INK);
     label(L"Save as PDF", { save.left + 36, save.top, save.right - 8, save.bottom }, PAPER_INK, Align::Left, 13, true);
     onClick(save, [this] { saveTyped(); }, L"Ctrl+S");
+
+    if (lightPanel && !t.showsClassic()) {      // above the dock: a name and a slider for each
+        constexpr float ROW = 34, NAME = 74, TRACK = 190;
+        struct Setting { const wchar_t* name; float Typewriter::*value; float lo, hi; };
+        const Setting settings[] = { { L"Intensity", &Typewriter::glow, 0, 1.5f }, { L"Cone", &Typewriter::cone, 10, 85 },
+                                     { L"Softness", &Typewriter::soft, 0, 5 } };
+        const float panelW = NAME + TRACK + 8 * PAD, panelH = std::size(settings) * ROW + 2 * PAD;
+        const Box panel = box(std::floor((W - panelW) / 2), dock.top - 8 - panelH, panelW, panelH);
+        glass(panel);
+        float row = panel.top + PAD;
+        for (const Setting& s : settings) {
+            label(s.name, box(panel.left + 3 * PAD, row, NAME, ROW), ON_GLASS, Align::Left, 13);
+            slider(box(panel.left + 3 * PAD + NAME, row + 6, TRACK, ROW - 12), t.*s.value, s.lo, s.hi,
+                   [this, value = s.value](float v, bool done) {
+                       Typewriter::shared().*value = v;
+                       if (done) Typewriter::shared().save();
+                       invalidate();
+                   }, ON_GLASS);
+            row += ROW;
+        }
+    }
 
     rt->PopLayer();
 }

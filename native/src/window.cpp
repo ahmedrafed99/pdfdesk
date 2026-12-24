@@ -219,11 +219,11 @@ void Window::onClick(const Box& b, std::function<void()> action, const std::wstr
     }, tipText, enabled ? IDC_HAND : IDC_ARROW);
 }
 
-void Window::slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change) {
+void Window::slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change, std::optional<uint32_t> ink) {
     float mid = (b.top + b.bottom) / 2, t = clampTo((value - lo) / (hi - lo), 0.0f, 1.0f);
     float x = b.left + 7 + t * (widthOf(b) - 14);
-    uint32_t on = palette().on;
-    fill({ b.left, mid - 2, b.right, mid + 2 }, palette().border, 2);
+    uint32_t on = ink.value_or(palette().on);
+    fill({ b.left, mid - 2, b.right, mid + 2 }, ink.value_or(palette().border), 2, ink ? .22f : 1.0f);
     fill({ b.left, mid - 2, x, mid + 2 }, on, 2);
     brush->SetColor(ColorF(on));
     rt->FillEllipse(D2D1::Ellipse({ x, mid }, 7, 7), brush);
@@ -805,7 +805,15 @@ LRESULT Window::handle(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     case WM_LBUTTONUP: mouseUp(point(l)); return 0;
     case WM_RBUTTONUP:
-        if (!signOpen && !passDone && viewing()) showSelectionBarAt(point(l));
+        if (!signOpen && !passDone && viewing()) {
+            // a right click puts the highlighter down; otherwise it brings the choices for selected text
+            if (tool != Tool::Highlight) showSelectionBarAt(point(l));
+            else if (!drag) {
+                setTool(Tool::Select);
+                select(0);
+                selA = selB = {};
+            }
+        }
         return 0;
     case WM_CAPTURECHANGED:
         if ((HWND)l != hwnd && drag) { auto up = drag.up; drag = {}; if (up) up(mouse); invalidate(); }

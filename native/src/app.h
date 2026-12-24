@@ -96,6 +96,7 @@ struct Hit {
 
 struct Drag {
     std::function<void(Pt)> move, up;
+    bool marking = false;                  // a highlighter swipe over text, shown in its colour as it goes
     explicit operator bool() const { return move || up; }
 };
 
@@ -228,7 +229,8 @@ private:
     void iconButton(const Box& b, Icon icon, int flags, std::function<void()> action, const std::wstring& tip);
     void paintIcon(Icon icon, const Box& b, uint32_t color);
     void hit(const Box& b, std::function<void(Pt)> down, const std::wstring& tip = L"", LPCWSTR cursor = IDC_HAND);
-    void slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change);
+    void slider(const Box& b, float value, float lo, float hi, std::function<void(float, bool)> change,
+                std::optional<uint32_t> ink = {});     // a colour of its own, where the theme's would not show
     void scrollbar(const Box& track, float content, float view, float& scroll);
     void place(EditBox& e, const Box& b);
     HWND makeEdit(EditBox& e, DWORD style);
@@ -244,7 +246,7 @@ private:
     void paintNavRail();
     void paintStyleBar();                  // stylebar.cpp
     void paintObjectBar();                 // the one under an object
-    std::vector<int> fresh;                // what was just drawn or highlighted, and is not selected
+    std::vector<int> fresh;                // what was just drawn, and is not selected
     Pt freshAt{};                          // where the pointer was then
     Box freshArea{};                       // it and its bar, on screen
     DWORD freshSince = 0;
@@ -361,9 +363,13 @@ private:
     std::vector<std::pair<int, Rect>> selectedLines();         // page and box of each selected line
     // the highlight colour covering all of these lines
     std::optional<uint32_t> markedColor(const std::vector<std::pair<int, Rect>>& lines) const;
-    void addMark(int page, float x0, float x1, float middle, float width, uint32_t color);
-    void cutMarks(const std::vector<std::pair<int, Rect>>& lines);
-    void addStroke(Obj o);                 // points in page coordinates
+    // these three change the given objects: the document's own, or a copy of them shown during a swipe
+    void addMark(std::vector<Obj>& to, int page, float x0, float x1, float middle, float width, uint32_t color);
+    void cutMarks(std::vector<Obj>& from, const std::vector<std::pair<int, Rect>>& lines);
+    // puts these lines in this colour; nothing when they have it already and `toggle` is off
+    void markLines(std::vector<Obj>& list, const std::vector<std::pair<int, Rect>>& lines, uint32_t color, bool toggle);
+    void addStroke(std::vector<Obj>& to, Obj o);   // points in page coordinates
+    void selectionOutline(const Box& b);
     void pageDouble(Pt p);
     void startStroke(int page, Pt at);
     void startMove(int page, Pt at, int id);
@@ -520,6 +526,7 @@ private:
     void leaveTyping();
     void paintTyping();
     void paintTypingControls();            // typewriter_dock.cpp
+    bool lightPanel = false;               // the beam's sliders are open
     double quietSince = 0;                 // when typing sent the controls away; 0: they are there
     void quieten();
     bool typingKey(WPARAM vk);

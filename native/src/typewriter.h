@@ -44,6 +44,7 @@ public:
 
     bool ambient = false, zoomed = false, muted = false, literata = false;
     bool classic = false;                       // chosen over the minimal one
+    float glow = .7f, cone = 60, soft = 2.2f;   // the minimal one's beam: strength, degrees to each side, border blur
     bool showsClassic() const;                  // chosen, and downloaded
     bool active = false;                        // open when the app was last used
     bool empty() const { return text.empty(); }
@@ -52,8 +53,7 @@ public:
     void type(wchar_t c);                       // a character, '\r' or backspace
     void press(wchar_t key);                    // a key of the machine goes down
     void letGo();
-    std::vector<tw::Line> lines();              // as they break on the sheet being shown
-    std::vector<tw::Line> pageLines();          // and as they go onto a saved page
+    std::vector<tw::Line> lines();              // as they break on screen, and on a saved page
     IDWriteTextFormat* format() const;
 
     // draws into the target; true while something is still moving
@@ -77,7 +77,6 @@ private:
     std::shared_ptr<Minimal> minimal;
     bool paintClassic(ID2D1RenderTarget* target, float width, float height);
     bool paintMinimal(ID2D1RenderTarget* target, float width, float height);
-    std::vector<tw::Line> linesWithin(float width);
     float lineWidth() const;
 
     float widthOf(const std::wstring& s) const;

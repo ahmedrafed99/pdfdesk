@@ -31,8 +31,8 @@ struct Surface {
     void present(ID2D1RenderTarget* target);
 };
 
-// white keeps a colour, warm tints it, dark is shadow. The classic's lamp, and the minimal one's two beams
+// white keeps a colour, warm tints it, dark is shadow. The classic's lamp, and the minimal one's beam
 Image lightMap(int w, int h, float screenW, float screenH, float printX, float printY, float reach, bool ambient);
-Image beamMap(int w, int h, float screenW, float screenH, float printX, float printY, float size);
+Image beamMap(int w, int h, float screenW, float screenH, float printX, float printY, float size, float strength, float degrees, float soft);
 
 }

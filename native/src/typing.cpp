@@ -5,7 +5,7 @@
 
 // an A4 page and the typed text on it, in points
 constexpr PageSize SHEET{ 595, 842 };
-constexpr float MARGIN_X = 90, MARGIN_Y = 72, TEXT_SIZE = 14;
+constexpr float MARGIN_X = 72, MARGIN_Y = 72, TEXT_SIZE = 11;       // room for a full line of the typewriter's
 
 void Window::startTyping() {
     for (Window* w : all)
@@ -64,7 +64,7 @@ void Window::saveTyped() {
     Typewriter& t = Typewriter::shared();
     if (t.empty()) return toast(L"Type something first", true);
     t.save();
-    std::vector<tw::Line> lines = t.pageLines();
+    std::vector<tw::Line> lines = t.lines();
     const size_t perPage = (size_t)((SHEET.h - 2 * MARGIN_Y) / (TEXT_SIZE * LINE));
     const int pages = (int)((lines.size() + perPage - 1) / perPage);
 

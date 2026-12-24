@@ -65,7 +65,7 @@ after a chosen page.
 
 | Minimal, included | Classic, downloaded when you press **Get** |
 |---|---|
-| ![A sheet lit by two beams, with a strike post on a rail](native/res/previews/minimal.jpg) | ![An old typewriter's ribbon, typebars and paper](native/res/previews/classic.jpg) |
+| ![A sheet lit by a beam, with a strike post on a rail](native/res/previews/minimal.jpg) | ![An old typewriter's ribbon, typebars and paper](native/res/previews/classic.jpg) |
 
 The classic is about 6 MB. The app downloads it from this project's releases the one time you ask for it, and checks
 it arrived intact.
@@ -78,6 +78,7 @@ The controls sit under the machine, step aside while you type and come back when
 | Font | typewriter, Literata |
 | View (classic) | the whole machine, or zoomed in (`Esc` zooms out) |
 | Light (classic) | focused, ambient |
+| Light (minimal) | sliders for the beam's intensity, width and softness |
 | Sound | on, off |
 | New sheet | discards this sheet (asks you to press twice) |
 | **Save as PDF** (`Ctrl+S`) | turns the sheet into a new A4 PDF; its text can still be edited before you save |

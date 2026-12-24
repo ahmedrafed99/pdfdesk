@@ -31,11 +31,11 @@ std::wstring assetFolder() {
 
 using namespace tw;
 
-constexpr float MINIMAL_W = 260;        // a short line, about 20 letters, so it stays in the light; sheet units
+constexpr int PAGE_CHARS = 65;          // the minimal one's line, as long as an ordinary page's
 
 static std::wstring keptFile() { return dataDir() + L"\\typewriter.txt"; }
 
-// the file: a line of switches, then the text
+// the file: a line of switches and the beam's numbers, then the text
 Typewriter::Typewriter() {
     Bytes data;
     if (!readFile(keptFile(), data)) return;
@@ -44,6 +44,8 @@ Typewriter::Typewriter() {
     if (end == std::string::npos) return;
     bool* switches[] = { &ambient, &zoomed, &muted, &literata, &active, &classic };
     for (size_t i = 0; i < std::size(switches) && i < end; i++) *switches[i] = all[i] == '1';
+    const size_t numbers = all.find(' ');
+    if (numbers < end) sscanf_s(all.c_str() + numbers, "%f %f %f", &glow, &cone, &soft);
     text = wide(all.substr(end + 1));
 }
 
@@ -55,7 +57,7 @@ Typewriter& Typewriter::shared() {
 void Typewriter::save() const {
     std::string all;
     for (bool on : { ambient, zoomed, muted, literata, active, classic }) all += on ? '1' : '0';
-    all += '\n' + utf8(text);
+    all += ' ' + std::to_string(glow) + ' ' + std::to_string(cone) + ' ' + std::to_string(soft) + '\n' + utf8(text);
     writeFileSafe(keptFile(), all.data(), all.size());
 }
 
@@ -66,7 +68,8 @@ void Typewriter::clear() {
 
 bool Typewriter::showsClassic() const { return classic && classicInstalled(); }
 
-float Typewriter::lineWidth() const { return showsClassic() ? TEXT_W : MINIMAL_W; }
+// the classic's is what fits on the sheet in the picture
+float Typewriter::lineWidth() const { return showsClassic() ? TEXT_W : widthOf(std::wstring(PAGE_CHARS, L'0')); }
 
 IDWriteTextFormat* Typewriter::format() const {
     static IDWriteTextFormat* formats[3]{};
@@ -119,10 +122,8 @@ std::vector<std::wstring> Typewriter::wrap(const std::wstring& paragraph, float 
     return out;
 }
 
-std::vector<Line> Typewriter::lines() { return linesWithin(lineWidth()); }
-std::vector<Line> Typewriter::pageLines() { return linesWithin(TEXT_W); }
-
-std::vector<Line> Typewriter::linesWithin(float width) {
+std::vector<Line> Typewriter::lines() {
+    const float width = lineWidth();
     std::vector<Line> out;
     for (size_t from = 0;;) {
         size_t to = text.find(L'\n', from);

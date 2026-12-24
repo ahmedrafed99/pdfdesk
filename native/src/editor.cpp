@@ -398,6 +398,13 @@ void Window::paintPages() {
     rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
     bool missing = false;
     std::set<int> visible;
+    // during a highlighter swipe the pages show what letting go would leave, in the very colour
+    std::vector<Obj> swiped;
+    if (drag.marking && hasTextSelection()) {
+        swiped = objects;
+        markLines(swiped, selectedLines(), settings.highlight.color, false);
+    }
+    const std::vector<Obj>& shown = swiped.empty() ? objects : swiped;
     int i = firstPageBelow(doc->count(), [this](int n) { return pageTop(n) + doc->size(n).h * zoom; }, view.top);
     for (; i < doc->count() && pageTop(i) < view.bottom; i++) {
         visible.insert(i);
@@ -431,7 +438,7 @@ void Window::paintPages() {
             }
             paintObject(o, b);
         };
-        for (const Obj& o : objects)
+        for (const Obj& o : shown)
             if (o.page == i) draw(o);
         if (!stroking.points.empty() && stroking.page == i) draw(stroking);
         if (pencil) rt->PopLayer();
@@ -443,7 +450,7 @@ void Window::paintPages() {
             Box o = objectBox(*s);
             Box r{ b.left + o.left * zoom - 2, b.top + o.top * zoom - 2, b.left + o.right * zoom + 2, b.top + o.bottom * zoom + 2 };
             uint32_t accent = p.dark ? 0x9a9a9a : p.on;
-            stroke(r, accent, 0, 1.5f, true);
+            selectionOutline(r);
             D2D1_POINT_2F corner{ r.right - 2, r.bottom - 2 };
             brush->SetColor(ColorF(p.dark ? 0x000000 : 0xffffff));
             rt->FillEllipse(D2D1::Ellipse(corner, 7, 7), brush);
@@ -488,6 +495,11 @@ void Window::paintPages() {
         renderQueued = true;
         PostMessageW(hwnd, WM_APP_RENDER, 0, 0);
     }
+}
+
+void Window::selectionOutline(const Box& b) {
+    const Theme& p = palette();
+    stroke(b, p.dark ? 0x9a9a9a : p.on, 0, 1.5f, true);
 }
 
 void Window::paintObject(const Obj& o, const Box& page) {
@@ -707,8 +719,10 @@ void Window::startResize(int page, Pt from) {
 }
 
 void Window::startStroke(int page, Pt from) {
-    selected = 0;
     bool highlight = tool == Tool::Highlight;
+    const bool dismissing = highlight && (hasTextSelection() || byId(selected));
+    selected = 0;
+    selA = selB = {};
     const Style& s = highlight ? settings.highlight : settings.draw;
     stroking = {};
     stroking.id = -1;                   // marks points that are still in page coordinates
@@ -723,22 +737,26 @@ void Window::startStroke(int page, Pt from) {
         Pt q = toPage(page, at), last = stroking.points.back();
         if (std::hypot(q.x - last.x, q.y - last.y) * zoom >= 1.5f) stroking.points.push_back(q);
     };
-    drag.up = [this](Pt) {
+    drag.up = [this, dismissing](Pt) {
         if (!doc || stroking.points.empty()) return;
         Obj o = std::move(stroking);
         stroking = {};
+        if (dismissing && o.points.size() == 1) return;     // the click only let go of what was selected
         // a click with the highlighter on a highlight takes it away rather than adding a dot
         Obj* under = o.highlight && o.points.size() == 1 ? byId(objectAt(o.page, o.points[0], true)) : nullptr;
         if (under && under->highlight) removeObject(under->id);
         else {
-            addStroke(std::move(o));
-            justMade({ objects.back().id });
+            const bool marker = o.highlight;
+            addStroke(objects, std::move(o));
+            // a highlight stays selected; a drawn line does not, as the next one usually follows
+            if (marker) select(objects.back().id);
+            else justMade({ objects.back().id });
         }
         commit();
     };
 }
 
-void Window::addStroke(Obj o) {
+void Window::addStroke(std::vector<Obj>& to, Obj o) {
     float pad = o.width / 2, x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     for (auto q : o.points) { x0 = std::min(x0, q.x); y0 = std::min(y0, q.y); x1 = std::max(x1, q.x); y1 = std::max(y1, q.y); }
     o.id = nextId++;
@@ -747,7 +765,7 @@ void Window::addStroke(Obj o) {
     o.w = o.bw = x1 - x0 + o.width;
     o.h = o.bh = y1 - y0 + o.width;
     for (auto& q : o.points) { q.x -= o.x; q.y -= o.y; }
-    objects.push_back(std::move(o));
+    to.push_back(std::move(o));
 }
 
 void Window::startErase(Pt from) {
